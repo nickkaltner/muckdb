@@ -1026,6 +1026,19 @@
   .toc-resizer { display: none; flex: none; width: 6px; margin-right: -6px; cursor: col-resize; position: relative; z-index: 5; }
   .toc-resizer:hover, .toc-resizer.dragging { background: var(--primary-dim); opacity: 0.5; }
   .toc-head { font-size: 10px; letter-spacing: 0.2em; text-transform: uppercase; color: var(--faint); padding: 0 10px 8px; }
+  .toc-row { display: flex; align-items: stretch; position: relative; }
+  .toc-row > [data-toc] { flex: 1; min-width: 0; }
+  .toc-move { flex: none; width: 24px; padding: 0; border: 0; border-radius: 4px; background: none; color: var(--faint); cursor: grab; touch-action: none; }
+  .toc-move:hover, .toc-move:focus-visible { color: var(--primary); background: var(--raised); }
+  .toc-move:focus-visible { outline: 1px solid var(--primary); outline-offset: -1px; }
+  .toc-move:disabled { cursor: wait; opacity: 0.4; }
+  .toc-move svg { width: 12px; height: 16px; vertical-align: middle; pointer-events: none; }
+  .toc-row.drag-source { opacity: 0.45; }
+  .toc-row[data-drop]::after { content: ""; position: absolute; left: 0; right: 0; height: 2px; background: var(--primary); pointer-events: none; z-index: 1; }
+  .toc-row[data-drop="before"]::after { top: -1px; }
+  .toc-row[data-drop="after"]::after { bottom: -1px; }
+  body.toc-dragging, body.toc-dragging * { cursor: grabbing !important; user-select: none !important; }
+  .toc-sr { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .toc-item { display: flex; align-items: baseline; gap: 8px; width: 100%; text-align: left; font: inherit; font-size: 12px; color: var(--muted); background: none; border: 0; border-left: 2px solid transparent; cursor: pointer; padding: 5px 10px; border-radius: 0 4px 4px 0; }
   .toc-item .toc-label { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .toc-item .toc-kind { flex: none; color: var(--faint); font-size: 9px; letter-spacing: 0.08em; text-transform: uppercase; }
@@ -1034,7 +1047,8 @@
   /* Section headers stand out from tile entries and group the items under them;
      tile entries after a section get a touch of indent to show the grouping. */
   .toc-section { display: block; width: 100%; text-align: left; font: inherit; font-size: 11px; font-weight: 700; letter-spacing: 0.09em; text-transform: uppercase; color: var(--fg); background: none; border: 0; cursor: pointer; padding: 14px 10px 4px; }
-  .toc-section:first-child { padding-top: 2px; }
+  .toc-row.section-row { margin-top: 8px; }
+  .toc-row.section-row .toc-section { padding-top: 6px; padding-bottom: 6px; }
   .toc-section:hover { color: var(--primary); }
   .toc-section.active { color: var(--primary); }
   /* Trash section: hidden panels wait here; clicking one restores it. */
@@ -1328,6 +1342,7 @@
         </div>
         <div class="toc-resizer" id="toc-resizer" title="Drag to resize contents (double-click to reset)"></div>
         <aside class="session-toc no-screenshot" id="session-toc" aria-label="Panel contents"></aside>
+        <span class="toc-sr" id="toc-reorder-status" role="status" aria-live="polite"></span>
       </div>
     </section>
 
@@ -4592,16 +4607,19 @@
   function tocKind(t) { return t.type === "markdown" ? "md" : t.type === "mermaid" ? "mermaid" : t.type === "mlarchitecture" ? "ML" : t.type === "section" ? "section" : ((t.chart && t.chart.kind) || "table"); }
   function renderToc(tiles, trashed) {
     const el = $("session-toc"); if (!el) return;
+    const focused = document.activeElement?.dataset.tocMove;
+    cancelTocDrag();
     trashed = trashed || [];
     if ((!tiles || !tiles.length) && !trashed.length) { el.innerHTML = ""; if (tocSpyCleanup) tocSpyCleanup(); return; }
     const items = (tiles || []).map((t) => {
       const label = t.title || t.name;
       // Sections render as headers in the contents; other tiles as entries
       // beneath them.
-      if (t.type === "section") {
-        return `<button class="toc-section" data-toc="${attr(t.name)}" title="${attr(label)}">${esc(label)}</button>`;
-      }
-      return `<button class="toc-item" data-toc="${attr(t.name)}" title="${attr(label)}"><span class="toc-label">${esc(label)}</span><span class="toc-kind">${esc(tocKind(t))}</span></button>`;
+      const grip = `<button class="toc-move" data-toc-move="${attr(t.name)}" aria-label="Reorder ${attr(label)}" aria-describedby="toc-reorder-help" aria-keyshortcuts="ArrowUp ArrowDown" title="Drag to reorder; or use ↑ / ↓" ${tocMovePending ? "disabled" : ""}><svg viewBox="0 0 12 16" fill="currentColor" aria-hidden="true"><circle cx="4" cy="4" r="1"/><circle cx="8" cy="4" r="1"/><circle cx="4" cy="8" r="1"/><circle cx="8" cy="8" r="1"/><circle cx="4" cy="12" r="1"/><circle cx="8" cy="12" r="1"/></svg></button>`;
+      const entry = t.type === "section"
+        ? `<button class="toc-section" data-toc="${attr(t.name)}" title="${attr(label)}">${esc(label)}</button>`
+        : `<button class="toc-item" data-toc="${attr(t.name)}" title="${attr(label)}"><span class="toc-label">${esc(label)}</span><span class="toc-kind">${esc(tocKind(t))}</span></button>`;
+      return `<div class="toc-row${t.type === "section" ? " section-row" : ""}" data-toc-row="${attr(t.name)}">${grip}${entry}</div>`;
     }).join("");
     // Trashed panels: clicking one restores it to the contents above.
     const trashItems = trashed.length
@@ -4610,9 +4628,116 @@
           return `<button class="toc-item trash" data-restore="${attr(t.name)}" title="Restore this panel"><span class="toc-label">${esc(label)}</span><span class="toc-kind">${esc(tocKind(t))}</span></button>`;
         }).join("")
       : "";
-    el.innerHTML = `<div class="toc-head">contents</div>` + items + trashItems;
+    el.innerHTML = `<div class="toc-head" title="Drag a handle to reorder panels">contents</div><span id="toc-reorder-help" class="toc-sr">Drag to reorder. Use the up and down arrow keys to move one panel at a time.</span>` + items + trashItems;
+    if (focused) el.querySelector(`[data-toc-move="${cssEsc(focused)}"]`)?.focus({ preventScroll: true });
     setupTocSpy();
   }
+  let tocDrag = null, tocMovePending = false;
+  function cancelTocDrag() {
+    const drag = tocDrag; tocDrag = null;
+    if (drag) {
+      cancelAnimationFrame(drag.raf);
+      drag.row.classList.remove("drag-source");
+      if (drag.handle.hasPointerCapture(drag.pointerId)) drag.handle.releasePointerCapture(drag.pointerId);
+    }
+    document.body.classList.remove("toc-dragging");
+    document.querySelectorAll("#session-toc [data-drop]").forEach((row) => row.removeAttribute("data-drop"));
+  }
+  function updateTocDrop() {
+    const drag = tocDrag; if (!drag?.active) return;
+    const toc = $("session-toc"), bounds = toc.getBoundingClientRect();
+    toc.querySelectorAll("[data-drop]").forEach((row) => row.removeAttribute("data-drop"));
+    drag.drop = null;
+    if (drag.x < bounds.left || drag.x > bounds.right || drag.y < bounds.top || drag.y > bounds.bottom) return;
+    const trash = toc.querySelector(".toc-trash-head");
+    if (trash && drag.y >= trash.getBoundingClientRect().top) return;
+    const rows = [...toc.querySelectorAll("[data-toc-row]")];
+    const target = rows.find((row) => drag.y < row.getBoundingClientRect().bottom) || rows.at(-1);
+    if (!target || target === drag.row) return;
+    const rect = target.getBoundingClientRect();
+    const side = drag.y < (rect.top + rect.bottom) / 2 ? "before" : "after";
+    target.dataset.drop = side;
+    drag.drop = { anchor: target.dataset.tocRow, side };
+  }
+  function scrollTocDrag() {
+    const drag = tocDrag; if (!drag?.active) return;
+    const toc = $("session-toc"), rect = toc.getBoundingClientRect();
+    if (drag.x >= rect.left && drag.x <= rect.right && drag.y >= rect.top && drag.y <= rect.bottom) {
+      const speed = drag.y < rect.top + 32 ? -8 : drag.y > rect.bottom - 32 ? 8 : 0;
+      if (speed) { toc.scrollTop += speed; updateTocDrop(); }
+    }
+    drag.raf = requestAnimationFrame(scrollTocDrag);
+  }
+  async function moveTocTile(name, anchor, side) {
+    if (tocMovePending || !state.sessionData || name === anchor) return;
+    const session = state.selSession;
+    const visible = state.sessionData.tiles.filter((tile) => !tile.trashed);
+    const from = visible.findIndex((tile) => tile.name === name), to = visible.findIndex((tile) => tile.name === anchor);
+    if (from < 0 || to < 0 || (side === "before" && from === to - 1) || (side === "after" && from === to + 1)) return;
+    tocMovePending = true;
+    const toc = $("session-toc");
+    toc.setAttribute("aria-busy", "true");
+    toc.querySelectorAll("[data-toc-move]").forEach((button) => button.disabled = true);
+    try {
+      const response = await fetch("/api/session/move", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ session, tile: name, [side]: anchor }) });
+      const result = await response.json();
+      if (!response.ok || result.error) throw new Error(result.error || "move failed");
+      if (state.selSession === session) {
+        await loadSession(session, false);
+        $("toc-reorder-status").textContent = `Moved ${visible[from].title || name} ${side} ${visible[to].title || anchor}.`;
+      }
+    } catch (error) {
+      toast("Could not reorder panels: " + (error.message || error), true);
+      $("toc-reorder-status").textContent = "Could not reorder panels. Try again.";
+    } finally {
+      tocMovePending = false;
+      toc.removeAttribute("aria-busy");
+      toc.querySelectorAll("[data-toc-move]").forEach((button) => button.disabled = false);
+      if (state.selSession === session) toc.querySelector(`[data-toc-move="${cssEsc(name)}"]`)?.focus({ preventScroll: true });
+    }
+  }
+  (() => {
+    const toc = $("session-toc");
+    toc.addEventListener("pointerdown", (event) => {
+      const handle = event.target.closest("[data-toc-move]");
+      if (!handle || tocDrag || tocMovePending || !event.isPrimary || event.button !== 0) return;
+      handle.focus({ preventScroll: true });
+      tocDrag = { handle, row: handle.closest("[data-toc-row]"), pointerId: event.pointerId,
+        startX: event.clientX, startY: event.clientY, x: event.clientX, y: event.clientY, active: false, drop: null, raf: 0 };
+      handle.setPointerCapture(event.pointerId);
+      event.preventDefault();
+    });
+    toc.addEventListener("pointermove", (event) => {
+      const drag = tocDrag; if (!drag || drag.pointerId !== event.pointerId) return;
+      drag.x = event.clientX; drag.y = event.clientY;
+      if (!drag.active && Math.hypot(drag.x - drag.startX, drag.y - drag.startY) >= 5) {
+        drag.active = true; drag.row.classList.add("drag-source");
+        document.body.classList.add("toc-dragging"); scrollTocDrag();
+      }
+      updateTocDrop();
+    });
+    toc.addEventListener("pointerup", (event) => {
+      const drag = tocDrag; if (!drag || drag.pointerId !== event.pointerId) return;
+      const drop = drag.drop, name = drag.row.dataset.tocRow;
+      cancelTocDrag();
+      if (drop) void moveTocTile(name, drop.anchor, drop.side);
+    });
+    const cancelPointer = (event) => { if (tocDrag?.pointerId === event.pointerId) cancelTocDrag(); };
+    toc.addEventListener("pointercancel", cancelPointer);
+    toc.addEventListener("lostpointercapture", cancelPointer);
+    toc.addEventListener("keydown", (event) => {
+      const handle = event.target.closest("[data-toc-move]");
+      if (!handle) return;
+      if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); cancelTocDrag(); return; }
+      if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+      event.preventDefault(); event.stopPropagation();
+      if (tocMovePending || tocDrag) return;
+      const rows = [...toc.querySelectorAll("[data-toc-row]")];
+      const index = rows.indexOf(handle.closest("[data-toc-row]"));
+      const neighbor = rows[index + (event.key === "ArrowUp" ? -1 : 1)];
+      if (neighbor) void moveTocTile(handle.dataset.tocMove, neighbor.dataset.tocRow, event.key === "ArrowUp" ? "before" : "after");
+    });
+  })();
   function setTocActive(name) {
     document.querySelectorAll("#session-toc .toc-item, #session-toc .toc-section")
       .forEach((it) => it.classList.toggle("active", it.dataset.toc === name));

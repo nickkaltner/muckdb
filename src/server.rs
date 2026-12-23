@@ -120,6 +120,7 @@ pub async fn run() -> Result<()> {
         .route("/api/session/mermaid", post(api_session_mermaid))
         .route("/api/session/todo", post(api_session_todo))
         .route("/api/session/presentation", post(api_session_presentation))
+        .route("/api/session/move", post(api_session_move))
         // Axum's default body limit is 2 MB — far too small for archives that
         // carry full database snapshots.
         .route(
@@ -910,6 +911,44 @@ async fn api_session_presentation(
         Ok(Ok(false)) => error_json(&anyhow::anyhow!("no such data tile")),
         Ok(Err(e)) => error_json(&e),
         Err(e) => error_json(&anyhow::anyhow!("presentation toggle failed: {e}")),
+    }
+}
+
+#[derive(Deserialize)]
+struct MoveParams {
+    session: String,
+    tile: String,
+    before: Option<String>,
+    after: Option<String>,
+}
+
+async fn api_session_move(axum::extract::Json(p): axum::extract::Json<MoveParams>) -> Response {
+    if !matches!((&p.before, &p.after), (Some(_), None) | (None, Some(_))) {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "provide exactly one of before or after" })),
+        )
+            .into_response();
+    }
+    let result = tokio::task::spawn_blocking(move || {
+        let id = session::slug(&p.session);
+        let movement = match (&p.before, &p.after) {
+            (Some(anchor), None) => session::Move::Before(anchor),
+            (None, Some(anchor)) => session::Move::After(anchor),
+            _ => unreachable!("validated above"),
+        };
+        session::move_tile(&id, &p.tile, movement)
+    })
+    .await;
+    match result {
+        Ok(Ok(true)) => Json(json!({ "ok": true })).into_response(),
+        Ok(Ok(false)) => (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "error": "no such session, tile, or destination" })),
+        )
+            .into_response(),
+        Ok(Err(e)) => error_json(&e),
+        Err(e) => error_json(&anyhow::anyhow!("moving session tile failed: {e}")),
     }
 }
 

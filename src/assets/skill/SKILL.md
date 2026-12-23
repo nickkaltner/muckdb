@@ -465,7 +465,10 @@ muckdb session tile ops --name services --db ops.duckdb --view service_health \
   Raising the limit increases query, transfer, and rendering costs.
 - **Lay the report out, and keep it laid out.** Tiles render in post order;
   `session move` reorders one (`--up`/`--down`, `--to N` for a 1-based position,
-  or `--before`/`--after TILE`). `session section --name S --title "Heading"` adds
+  or `--before`/`--after TILE`). The human can also drag a handle in the
+  contents sidebar, or focus a handle and use ↑ / ↓. These edits persist to the
+  session and update all viewers; read back the current order before reorganising.
+  `session section --name S --title "Heading"` adds
   a heading-only tile that renders as a divider in the dashboard and a section
   header in the contents, grouping the panels after it. Use sections to structure
   a long report and `move` to sequence it.
