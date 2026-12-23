@@ -9766,10 +9766,11 @@
       o.plugins = o.plugins || {};
       const tooltipParts = (cx) => {
         const f = colFmt(db, cx.dataset?._muckYColumn || ys[cx.datasetIndex] || ys[0], table);
-        const val = cx.parsed && cx.parsed.y != null ? cx.parsed.y : cx.parsed;
+        const parsed = cx.parsed;
+        const val = parsed && typeof parsed === "object" ? parsed.y : parsed;
         return {
           label: cx.dataset && cx.dataset.label ? String(cx.dataset.label) : "",
-          value: String(f ? applyFmt(f, val) : val),
+          value: val == null ? "—" : String(f ? applyFmt(f, val) : val),
         };
       };
       o.plugins.tooltip = Object.assign({}, o.plugins.tooltip, {

@@ -219,7 +219,7 @@ testForTiles('stack')('a stacked bar tooltip reports every segment in stack orde
   })).toEqual({
       active: ['apac', 'eu', 'us'],
       displayed: ['apac', 'eu', 'us'],
-      lines: ['apac: 400', 'eu  :  30', 'us  :   2'],
+      lines: ['apac: 400', 'eu  :   —', 'us  :   2'],
     font: expect.stringContaining('Mono'),
   });
 });

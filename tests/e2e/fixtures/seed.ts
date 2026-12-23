@@ -37,7 +37,7 @@ CREATE VIEW long_category_labels AS SELECT * FROM (VALUES
   ('Revenue operations and sales enablement', 16)
 ) l(category, n);
 CREATE VIEW stack_by_category AS SELECT * FROM (VALUES
-  ('Alpha', 2, 30, 400),
+  ('Alpha', 2, NULL, 400),
   ('Beta', 12, 3, 40)
 ) s(category, us, eu, apac);
 CREATE VIEW quadrant_items AS SELECT * FROM (VALUES
