@@ -15,7 +15,7 @@ use serde::Serialize;
 use serde_json::Value;
 use std::io::Read;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 use crate::introspect::{
@@ -561,10 +561,7 @@ fn build_script(ctas: &str, branches: &[String]) -> String {
 /// still yields every batch that finished (`truncated` reports the kill).
 fn run_script(db: &str, script: &str, budget: Duration) -> Result<(Vec<Value>, bool)> {
     let _db_lock = crate::db_lock::acquire(db, true)?;
-    let mut child = Command::new("duckdb")
-        .arg("-readonly")
-        .arg("-json")
-        .arg(db)
+    let mut child = crate::introspect::duckdb_data_command(db, "-json")
         .arg("-c")
         .arg(script)
         .stdout(Stdio::piped())
@@ -869,6 +866,7 @@ pub fn junk(db: &str, table: &str, q: Option<&str>, filters: &[Filter]) -> Resul
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::process::Command;
 
     fn prof(name: &str, ty: &str, non_null: i64, distinct: i64) -> ColProfile {
         ColProfile {

@@ -52,15 +52,24 @@ pub struct Preview {
     pub limit: u32,
 }
 
+/// Start a read-only DuckDB command whose stdout is consumed as data.
+pub(crate) fn duckdb_data_command(db: &str, mode: &str) -> Command {
+    let mut command = Command::new("duckdb");
+    command
+        .arg("-readonly")
+        .arg(mode)
+        // The shell logger can write diagnostics to stdout alongside results.
+        .args(["-cmd", "SET enable_logging = false"])
+        .arg(db);
+    command
+}
+
 /// Run a read-only query against `db` and parse `duckdb -json` output into rows.
 pub(crate) fn query_json(db: &str, sql: &str) -> Result<Vec<Value>> {
     let _db_lock = crate::db_lock::acquire(db, true)?;
     let mut retries = 0;
     let output = loop {
-        let output = Command::new("duckdb")
-            .arg("-readonly")
-            .arg("-json")
-            .arg(db)
+        let output = duckdb_data_command(db, "-json")
             .arg("-c")
             .arg(sql)
             .output()
@@ -635,10 +644,7 @@ pub fn export(
         "-csv"
     };
     let _db_lock = crate::db_lock::acquire(db, true)?;
-    let output = Command::new("duckdb")
-        .arg("-readonly")
-        .arg(out_flag)
-        .arg(db)
+    let output = duckdb_data_command(db, out_flag)
         .arg("-c")
         .arg(&sql)
         .output()
@@ -668,10 +674,7 @@ pub fn export_query(db: &str, sql: &str, format: &str) -> Result<String> {
         "-csv"
     };
     let _db_lock = crate::db_lock::acquire(db, true)?;
-    let output = Command::new("duckdb")
-        .arg("-readonly")
-        .arg(out_flag)
-        .arg(db)
+    let output = duckdb_data_command(db, out_flag)
         .arg("-c")
         .arg(sql)
         .output()
@@ -2169,6 +2172,27 @@ mod tests {
         assert!(col(&s, "id").numeric);
         assert!(col(&s, "id").avg.is_some());
         std::fs::remove_file(&db).ok();
+    }
+
+    #[test]
+    fn preview_handles_unordered_view_pagination() {
+        if !duckdb_ok() {
+            return;
+        }
+        let db = temp_db("unordered_preview");
+        run_sql(
+            &db,
+            "CREATE VIEW checks AS SELECT i AS id FROM range(3) t(i) UNION SELECT 3;",
+        );
+        let result = preview(&db, "checks", 2, 1, None, &[], None, None);
+        let exported = export_query(&db, "SELECT * FROM checks LIMIT 2 OFFSET 1", "json");
+        std::fs::remove_file(&db).ok();
+        let page = result.expect("unordered page must return parseable JSON");
+        assert_eq!(page.total, 4);
+        assert_eq!(page.rows.len(), 2);
+        let rows: Vec<Value> =
+            serde_json::from_str(&exported.expect("export the unordered page")).unwrap();
+        assert_eq!(rows.len(), 2);
     }
 
     #[test]
