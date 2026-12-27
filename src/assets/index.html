@@ -9603,6 +9603,51 @@
     },
     beforeDestroy(chart) { chart.$muckBarHits?.remove(); },
   };
+  // Anchor a stacked tooltip to the top of the whole visible stack.
+  function muckBarTop(items) {
+    if (!items.length) return false;
+    const bars = items.map(({ element }) => element.getProps(["x", "y", "base"], true));
+    return { x: bars[0].x, y: Math.min(...bars.map(({ y, base }) => Math.min(y, base))) };
+  }
+  const muckBarTooltip = {
+    id: "muckBarTooltip",
+    beforeDatasetsDraw(chart, _args, opts) {
+      if (!opts.enabled || !chart.tooltip) return;
+      const active = chart.tooltip.getActiveElements();
+      const anchor = muckBarTop(active);
+      const { left, right, top, bottom } = chart.chartArea;
+      if (!anchor || anchor.y < top || anchor.y > bottom) return;
+      const ctx = chart.ctx;
+      ctx.save();
+      ctx.strokeStyle = active[0].element.options.backgroundColor;
+      ctx.globalAlpha = 0.4;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(left, anchor.y);
+      ctx.lineTo(right, anchor.y);
+      ctx.stroke();
+      ctx.restore();
+    },
+    beforeTooltipDraw(chart, { tooltip }, opts) {
+      if (!opts.enabled) return;
+      // Chart.js has measured the content by this point. Use those dimensions
+      // so a multi-series tooltip flips only when it needs the extra room.
+      const { width, height, caretX, caretY, options } = tooltip;
+      const gap = options.caretSize + options.caretPadding;
+      const below = caretY < height + gap && caretY < chart.height - caretY;
+      const centered = caretX - width / 2;
+      const leftmost = chart.chartArea.left;
+      const rightmost = Math.max(leftmost, chart.width - width);
+      const inset = options.cornerRadius + options.caretSize;
+      const xAlign = centered < leftmost ? "left" : centered > rightmost ? "right" : "center";
+      const left = xAlign === "left" ? caretX - inset
+        : xAlign === "right" ? caretX - width + inset : centered;
+      tooltip.xAlign = xAlign;
+      tooltip.yAlign = below ? "top" : "bottom";
+      tooltip.x = Math.max(leftmost, Math.min(left, rightmost));
+      tooltip.y = below ? caretY + gap : caretY - height - gap;
+    },
+  };
   // Multi-series line charts use a shared x-position, rather than making the
   // user hunt for one of several thin strokes. Draw that shared position as a
   // subtle cursor behind the tooltip, like the timeline hover cursor.
@@ -9948,6 +9993,8 @@
       // misleading category-wide corridor and keeps tooltips from sticking.
       o.interaction = { mode: "muckBarNearest", intersect: true, stacked };
       o.plugins.muckBarHits = { enabled: true };
+      o.plugins.tooltip.position = "muckBarTop";
+      o.plugins.muckBarTooltip = { enabled: true };
       if (!timeX) o.plugins.muckBarLabelTicks = { enabled: true };
     } else if (type === "line") {
       // A line chart is read by x-position: keep one vertical guide and one
@@ -11139,6 +11186,8 @@
     try { Chart.register(muckTimeTickTooltip); } catch (_) {}
     try { Chart.register(muckBarLabelTicks); } catch (_) {}
     try { Chart.register(muckBarHits); } catch (_) {}
+    Chart.Tooltip.positioners.muckBarTop = muckBarTop;
+    Chart.register(muckBarTooltip);
     try { Chart.register(trendReveal); } catch (_) {}
     // Screenshot mode captures right after render — draw everything at once.
     if (SHOT) { try { Chart.defaults.animation = false; } catch (_) {} }
