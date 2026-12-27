@@ -935,6 +935,8 @@
   .cell-json:hover { border-color: var(--primary-dim); color: var(--fg); }
   .cell-json .cell-el-sel { color: var(--primary); font-weight: 700; }
   .json-box { max-width: 720px; height: auto; max-height: 82vh; margin: auto; }
+  .json-box .zoom-bar { flex: none; flex-wrap: wrap; overflow-wrap: anywhere; }
+  .json-format { display: inline-flex; align-items: center; gap: 5px; font-size: 13px; color: var(--muted); cursor: pointer; }
   .json-body { overflow: auto; }
   /* facet "show all values" modal */
   .facet-all-box { max-width: 460px; height: auto; max-height: 82vh; margin: auto; }
@@ -942,8 +944,11 @@
   .facet-all-body .facet-search { margin-bottom: 0; flex: none; }
   .facet-all-note { font-size: 11px; color: var(--faint); flex: none; }
   .facet-all-list { overflow: auto; min-height: 0; }
-  .json-pre { margin: 0; padding: 14px 18px; overflow: auto; font-size: 12.5px; line-height: 1.5; color: var(--fg); }
+  .json-pre { margin: 0; padding: 14px 18px; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12.5px; line-height: 1.5; color: var(--fg); }
   .jv-table { width: 100%; }
+  table.jv-table th, table.jv-table td { white-space: normal; overflow-wrap: anywhere; vertical-align: top; }
+  table.jv-table .jv-key { width: 25%; color: var(--faint); text-align: right; }
+  .jv-table .json-pre { padding: 0; font: inherit; }
   .jv-table .jv-idx { color: var(--faint); text-align: right; width: 1%; white-space: nowrap; }
   .cell-link .fmt-affix { color: var(--primary-dim); }
   .fmt-link-tpl { color: var(--muted); }
@@ -3965,8 +3970,13 @@
     let v = null;
     try { v = JSON.parse(raw); } catch (_) {}
     const f = (db && col) ? colFmt(db, col, table) : null;
+    const jsonValues = [];
+    const jsonBlock = (value) => {
+      jsonValues.push(value);
+      return `<pre class="json-pre" data-jv-block>${esc(JSON.stringify(value, null, 2))}</pre>`;
+    };
     const fmt1 = (x) => x === null || x === undefined ? '<span class="null">NULL</span>'
-      : typeof x === "object" ? esc(JSON.stringify(x))
+      : typeof x === "object" ? jsonBlock(x)
       : esc(String(f ? applyFmt(f, x) : x));
     let title = col || "value", bodyHtml;
     const scalars = Array.isArray(v) && v.every((x) => typeof x !== "object" || x === null);
@@ -3983,17 +3993,22 @@
       const keys = Object.keys(v);
       title += ` · ${keys.length} ${keys.length === 1 ? "key" : "keys"}`;
       bodyHtml = `<table class="preview jv-table"><tbody>${keys.map((k) =>
-        `<tr><td class="jv-idx">${esc(k)}</td><td>${fmt1(v[k])}</td></tr>`).join("")}</tbody></table>`;
+        `<tr><td class="jv-key">${esc(k)}</td><td>${fmt1(v[k])}</td></tr>`).join("")}</tbody></table>`;
     } else {
-      let pretty = String(raw);
-      try { pretty = JSON.stringify(v, null, 2); } catch (_) {}
-      bodyHtml = `<pre class="json-pre">${esc(pretty)}</pre>`;
+      bodyHtml = Array.isArray(v) ? jsonBlock(v) : `<pre class="json-pre">${esc(raw)}</pre>`;
     }
     const layer = document.createElement("div");
     layer.className = "zoom-overlay";
+    const formatToggle = jsonValues.length
+      ? '<label class="json-format"><input type="checkbox" checked> Format JSON</label>' : "";
     layer.innerHTML = `<div class="zoom-box json-box"><div class="zoom-bar"><span class="zoom-title">${esc(title)}</span>` +
-      `<span class="zoom-actions"><button class="zoom-close">✕ close</button></span></div>` +
+      `<span class="zoom-actions">${formatToggle}<button class="zoom-close">✕ close</button></span></div>` +
       `<div class="json-body">${bodyHtml}</div></div>`;
+    layer.querySelector(".json-format input")?.addEventListener("change", (e) => {
+      layer.querySelectorAll("[data-jv-block]").forEach((block, i) => {
+        block.textContent = JSON.stringify(jsonValues[i], null, e.target.checked ? 2 : 0);
+      });
+    });
     document.body.appendChild(layer);
     layer.addEventListener("mousedown", (e) => {
       if (e.target === layer || e.target.closest(".zoom-close")) closeZoom();

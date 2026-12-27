@@ -31,8 +31,8 @@ jobs:
       # Integration tests build the normal binary as well as the test harnesses.
       - name: Build and test
         run: cargo test --locked --verbose
-      - name: Timeline router unit tests
-        run: node --test tests/unit/timeline-route.test.js
+      - name: Frontend unit tests
+        run: node --test tests/unit/*.test.js
 
   # Release-tag caches cannot be reused by later tags. Populate this on main,
   # where tag workflows can restore it. E2E already produces the Linux cache.
