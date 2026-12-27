@@ -541,7 +541,7 @@ dependencies = [
 
 [[package]]
 name = "muckdb"
-version = "0.7.30"
+version = "0.7.31"
 dependencies = [
  "anyhow",
  "axum",
