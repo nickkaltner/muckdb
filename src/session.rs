@@ -25,11 +25,103 @@ pub struct Marker {
     pub label: Option<String>,
 }
 
+/// Shared presentation preferences. Unknown data keys are retained so settings
+/// survive a refresh in which a column or category temporarily disappears.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TileDisplay {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub column_order: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub hidden_columns: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub key_order: Vec<String>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub palette_slots: BTreeMap<String, u8>,
+}
+
+impl TileDisplay {
+    fn is_empty(&self) -> bool {
+        self == &Self::default()
+    }
+
+    fn patched(&self, kind: &str, patch: Value) -> Result<Self> {
+        if patch.is_null() {
+            return Ok(Self::default());
+        }
+        let Value::Object(fields) = patch else {
+            bail!("settings patch must be a JSON object or null");
+        };
+        let mut next = serde_json::to_value(self)?;
+        let object = next
+            .as_object_mut()
+            .expect("TileDisplay serializes as an object");
+        for (key, value) in fields {
+            if !matches!(
+                key.as_str(),
+                "column_order" | "hidden_columns" | "key_order" | "palette_slots"
+            ) {
+                bail!("unknown tile setting '{key}'");
+            }
+            match (key.as_str(), value) {
+                ("palette_slots", Value::Object(slots)) => {
+                    let existing = object.entry(key).or_insert_with(|| serde_json::json!({}));
+                    let existing = existing
+                        .as_object_mut()
+                        .expect("palette slots are an object");
+                    for (label, slot) in slots {
+                        if slot.is_null() {
+                            existing.remove(&label);
+                        } else {
+                            existing.insert(label, slot);
+                        }
+                    }
+                }
+                (_, Value::Null) => {
+                    object.remove(&key);
+                }
+                (_, value) => {
+                    object.insert(key, value);
+                }
+            }
+        }
+        let display: Self = serde_json::from_value(next).context("invalid tile settings")?;
+        if kind == "table" && (!display.key_order.is_empty() || !display.palette_slots.is_empty()) {
+            bail!("table settings support column_order and hidden_columns");
+        }
+        if kind != "table"
+            && (!display.column_order.is_empty() || !display.hidden_columns.is_empty())
+        {
+            bail!("chart settings support key_order and palette_slots");
+        }
+        if display
+            .palette_slots
+            .values()
+            .any(|slot| !(1..=8).contains(slot))
+        {
+            bail!("palette slots must be between 1 and 8");
+        }
+        for order in [
+            &display.column_order,
+            &display.hidden_columns,
+            &display.key_order,
+        ] {
+            let unique = order.iter().collect::<std::collections::HashSet<_>>();
+            if unique.len() != order.len() {
+                bail!("settings lists must have unique keys");
+            }
+        }
+        Ok(display)
+    }
+}
+
 /// How a data tile should be charted.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Chart {
     /// bar | stacked | line | area | scatter | pie | table | heatmap | quadrant | incident
     pub kind: String,
+    #[serde(default, skip_serializing_if = "TileDisplay::is_empty")]
+    pub display: TileDisplay,
     #[serde(default)]
     pub x: Option<String>,
     #[serde(default)]
@@ -634,11 +726,49 @@ fn upsert_tile(session: &mut Session, mut tile: Tile) {
         // A re-post keeps the trashed flag: agents update tiles in loops, and
         // an update must not resurrect a panel the human threw away.
         tile.set_trashed(slot.trashed());
+        if let (Tile::View { chart: prior, .. }, Tile::View { chart: next, .. }) =
+            (&*slot, &mut tile)
+            && prior.kind == next.kind
+        {
+            next.display = prior.display.clone();
+        }
         *slot = tile;
     } else {
         session.tiles.push(tile);
     }
     session.updated = store::now_millis();
+}
+
+pub fn tile_display(
+    id: &str,
+    name: &str,
+    patch: Option<Value>,
+    reset: bool,
+) -> Result<TileDisplay> {
+    let _lock = patch.as_ref().map(|_| lock_session(id)).transpose()?;
+    let mut session = load(id)?.context("no such session")?;
+    let Some(Tile::View { chart, .. }) = session.tiles.iter_mut().find(|tile| tile.name() == name)
+    else {
+        bail!("no such data tile");
+    };
+    if !matches!(
+        chart.kind.as_str(),
+        "table" | "bar" | "stacked" | "line" | "area" | "scatter" | "pie"
+    ) {
+        bail!("this tile type has no display settings");
+    }
+    let Some(patch) = patch else {
+        return Ok(chart.display.clone());
+    };
+    let defaults = TileDisplay::default();
+    let base = if reset { &defaults } else { &chart.display };
+    let display = base.patched(&chart.kind, patch)?;
+    if chart.display != display {
+        chart.display = display.clone();
+        session.updated = store::now_millis();
+        save(&session)?;
+    }
+    Ok(display)
 }
 
 /// Set or clear a tile's trashed flag, persisting the session. Returns whether
@@ -820,6 +950,7 @@ const BOOL_FLAGS: &[&str] = &[
     "skip-presentation",
     "include-presentation",
     "restore",
+    "reset",
 ];
 
 impl Args {
@@ -1510,7 +1641,7 @@ pub fn cli(args: &[String]) -> Result<i32> {
 
     // Session subcommands identify their dashboard explicitly, so keep its
     // current thread fresh even when MUCKDB_SESSION was not exported.
-    if !matches!(action, "create" | "list" | "import")
+    if !matches!(action, "create" | "list" | "import" | "settings")
         && let Some(name) = &session_arg
     {
         let id = resolve_session_or_agent_session(name)?;
@@ -1518,6 +1649,25 @@ pub fn cli(args: &[String]) -> Result<i32> {
     }
 
     match action {
+        "settings" => {
+            let name = session_arg.context(
+                "usage: muckdb session settings <name> --tile TILE [--patch JSON|- | --reset]",
+            )?;
+            let tile = p.get("tile").context("--tile TILE required")?;
+            let patch = match (p.get("patch"), p.get("reset")) {
+                (Some(_), Some(_)) => bail!("use either --patch or --reset"),
+                (Some("-"), None) => Some(serde_json::from_reader(std::io::stdin().lock())?),
+                (Some(source), None) => Some(serde_json::from_str(source)?),
+                (None, Some(_)) => Some(Value::Null),
+                (None, None) => None,
+            };
+            let id = resolve_session_or_agent_session(&name)?;
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&tile_display(&id, tile, patch, false)?)?
+            );
+            Ok(0)
+        }
         "list" => {
             for s in list()? {
                 let title = s.title.as_deref().unwrap_or("");
@@ -1818,6 +1968,7 @@ pub fn cli(args: &[String]) -> Result<i32> {
                     bars: p.get("bars").map(str::to_string),
                     y_range,
                     y,
+                    display: TileDisplay::default(),
                     accent_max: parse_columns(p.get("accent-max").or(p.get("bold-max"))),
                     accent_min: parse_columns(p.get("accent-min").or(p.get("bold-min"))),
                     targets: parse_markers(&p.get_all("target")),
@@ -1989,7 +2140,7 @@ pub fn cli(args: &[String]) -> Result<i32> {
         }
         _ => {
             eprintln!(
-                "usage: muckdb session <create|list|post|mermaid|section|context|tile|move|screenshot|export|import|hide|rm> ...\n\
+                "usage: muckdb session <create|list|post|mermaid|section|context|tile|settings|move|screenshot|export|import|hide|rm> ...\n\
                  \n  create <name> [--title T] [--agent-session UUID]\n  list\n  \
                  post <name> --md <text|-> [--name TILE] [--title T]\n  \
                  mermaid <name> --name TILE (--source FILE|- | --mmd TEXT|-) [--title T] [--caption C]\n  \
@@ -2016,6 +2167,7 @@ pub fn cli(args: &[String]) -> Result<i32> {
                  [--target 'VAL|label'] [--threshold 'VAL|label'] [--event 'X|label']  (repeatable reference lines)\n                       \
                  [--band LOWER,UPPER]  (line-chart confidence band, shaded between two columns)\n                       \
                  [--trend]  (overlay a smoothed trendline; single-series bar/line/area/scatter)\n  \
+                 settings <name> --tile TILE [--patch JSON|- | --reset]  (read or update tile display settings)\n  \
                  screenshot <name> [--tile TILE] [--theme NAME] [--out F.png] [--width W] [--height H]  (capture as PNG via headless Chromium)\n  \
                  export <name> [--out FILE.muckdb]  (bundle session + database snapshots into a portable zip)\n  \
                  import <file.muckdb>               (load an exported session; dbs land in muckdb's data dir)\n  \
@@ -2117,6 +2269,7 @@ mod tests {
             kind: "heatmap".into(),
             x: Some("port_speed".into()),
             y: vec!["country".into()],
+            display: TileDisplay::default(),
             accent_max: vec![],
             accent_min: vec![],
             lat: None,
@@ -2184,6 +2337,7 @@ mod tests {
             kind: "map".into(),
             x: None,
             y: vec![],
+            display: TileDisplay::default(),
             accent_max: vec![],
             accent_min: vec![],
             lat: Some("latitude".into()),
@@ -2254,6 +2408,7 @@ mod tests {
             kind: "timeline".into(),
             x: None,
             y: vec![],
+            display: TileDisplay::default(),
             accent_max: vec![],
             accent_min: vec![],
             lat: None,
@@ -2332,6 +2487,7 @@ mod tests {
             kind: "sequence".into(),
             x: None,
             y: vec![],
+            display: TileDisplay::default(),
             accent_max: vec![],
             accent_min: vec![],
             lat: None,
@@ -2705,6 +2861,7 @@ mod tests {
             kind: "timeline".into(),
             x: None,
             y: vec![],
+            display: TileDisplay::default(),
             accent_max: vec![],
             accent_min: vec![],
             lat: None,
@@ -2851,6 +3008,7 @@ mod tests {
             kind: "sequence".into(),
             x: None,
             y: vec![],
+            display: TileDisplay::default(),
             accent_max: vec![],
             accent_min: vec![],
             lat: None,

@@ -119,6 +119,7 @@ pub async fn run() -> Result<()> {
         .route("/api/session/export", get(api_session_export))
         .route("/api/session/mermaid", post(api_session_mermaid))
         .route("/api/session/todo", post(api_session_todo))
+        .route("/api/session/settings", post(api_session_settings))
         .route("/api/session/presentation", post(api_session_presentation))
         .route("/api/session/move", post(api_session_move))
         // Axum's default body limit is 2 MB — far too small for archives that
@@ -816,6 +817,28 @@ async fn api_session(Query(p): Query<SessionParams>) -> Response {
         Ok(Some(s)) => Json(s).into_response(),
         Ok(None) => (StatusCode::OK, Json(json!({ "error": "no such session" }))).into_response(),
         Err(e) => error_json(&e),
+    }
+}
+
+#[derive(Deserialize)]
+struct TileSettingsParams {
+    session: String,
+    tile: String,
+    patch: serde_json::Value,
+    #[serde(default)]
+    reset: bool,
+}
+
+async fn api_session_settings(Json(p): Json<TileSettingsParams>) -> Response {
+    let id = session::slug(&p.session);
+    match tokio::task::spawn_blocking(move || {
+        session::tile_display(&id, &p.tile, Some(p.patch), p.reset)
+    })
+    .await
+    {
+        Ok(Ok(display)) => Json(json!({ "display": display })).into_response(),
+        Ok(Err(e)) => error_json(&e),
+        Err(e) => error_json(&anyhow::anyhow!("saving tile settings failed: {e}")),
     }
 }
 

@@ -200,7 +200,23 @@ column in `--y` (one row per sample); skew, tails, and multiple peaks remain
 visible. `--desc` adds a per-distribution note. Use `box` when you only have
 five-number summaries instead.
 Table tiles show the first 20 rows and carry a filter box in their title bar —
-typing narrows the rows to those containing the text in any column.
+typing narrows the rows to those containing the text in visible columns.
+
+Use the **Tile settings** gear to show, hide, or reorder table columns, or to
+reorder chart keys and pin them to theme palette slots. The modal previews your
+changes before saving them to the session.
+
+```sh
+muckdb session settings analysis --tile widgets
+muckdb session settings analysis --tile widgets --patch '{"hidden_columns":["id"],"column_order":["name","amount"]}'
+muckdb session settings analysis --tile forecast --patch '{"key_order":["p99","p50"],"palette_slots":{"p99":3}}'
+muckdb session settings analysis --tile forecast --reset
+```
+
+A patch changes only the fields supplied. Lists replace their previous values.
+Keys absent from an order list follow in their natural order. Palette slots
+range from 1 to 8. Use `null` for a key's slot to return it to automatic colour.
+Settings survive reposts of the same chart type.
 Each data tile has an **explore** button that opens the view in the faceted
 table explorer, and every panel has a **copy-image** button that puts a PNG of
 the rendered panel on the clipboard, plus an **✕** that hides it into a *trash*

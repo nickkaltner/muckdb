@@ -68,6 +68,7 @@ muckdb session post <name> --md <text|->  [--name TILE] [--title T]
 muckdb session mermaid <name> --name TILE (--source FILE|- | --mmd TEXT|-) [--title T] [--caption C]
 muckdb session section <name> --name TILE --title HEADING
 muckdb session context <name> <read|save> [--md <text|->]
+muckdb session settings <name> --tile TILE [--patch JSON|- | --reset]
 muckdb session move <name> --tile TILE (--up | --down | --to N | --before TILE | --after TILE)
 muckdb session tile <name> --name TILE --db <db> (--view V | --sql "SQL")
         [--chart bar|stacked|line|area|scatter|pie|table|heatmap|box|map|timeline|sequence|topology|flame|todo] [--x COL] [--y C1,C2] [--title T] [--caption C]

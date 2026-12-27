@@ -403,6 +403,7 @@ mod tests {
                         kind: "bar".into(),
                         x: Some("k".into()),
                         y: vec!["n".into()],
+                        display: Default::default(),
                         accent_max: vec![],
                         accent_min: vec![],
                         lat: None,

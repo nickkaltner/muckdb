@@ -326,6 +326,7 @@ muckdb session mermaid <name> --name TILE (--source FILE|- | --mmd TEXT|-) [--ti
 muckdb session ml-architecture <name> --name TILE (--source FILE|- | --json JSON) [--title T] [--caption C]
 muckdb session section <name> --name TILE --title HEADING
 muckdb session context <name|agent-session-uid> <read|save> [--md <text|->]
+muckdb session settings <name> --tile TILE [--patch JSON|- | --reset]
 muckdb session move <name> --tile TILE (--up | --down | --to N | --before TILE | --after TILE)
 muckdb session tile <name> --name TILE --db <db> (--view V | --sql "SQL")
         [--chart bar|stacked|line|area|scatter|pie|table|heatmap|box|probability|quadrant|map|timeline|incident|sequence|topology|flame|todo] [--x COL] [--y C1,C2] [--title T] [--caption C]
@@ -484,6 +485,13 @@ muckdb session tile ops --name services --db ops.duckdb --view service_health \
 - `--md -` reads the markdown from stdin (good for long/heredoc content). An
   inline `--md "..."` honours `\n`/`\t` escapes (shells leave them literal
   inside double quotes), so `--md "# Title\n\nBody"` renders as real lines.
+- **Save a tile's display settings** with `session settings --tile TILE`. Read
+  the current settings with no patch. For tables, patch `column_order` and
+  `hidden_columns` using column names. For bar, stacked, line, area, scatter,
+  and pie charts, patch `key_order` and `palette_slots` using displayed keys.
+  Slots are 1–8. Set a key's slot to `null` to return it to automatic colour.
+  For example, `--patch '{"key_order":["p99","p50"],"palette_slots":{"p99":3}}'`.
+  Omitted fields keep their saved values. Same-type reposts keep the settings.
 - **Hide panels that retain historical context.** When a panel is no longer
   relevant to the current report but preserves useful historical context, hide
   it with `muckdb session hide <session> --tile <name>` so it can be restored

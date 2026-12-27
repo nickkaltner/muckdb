@@ -417,6 +417,34 @@
   .db-body.full .facet-panel { display: none; }
   .facet-panel { border-right: 1px solid var(--line); overflow: auto; padding: 12px 12px 24px; }
   .results { overflow-y: auto; overflow-x: hidden; padding: 14px 18px 10px; }
+  .tile-settings { width: min(720px, calc(100vw - 32px)); max-height: min(780px, calc(100vh - 32px)); box-sizing: border-box; background: var(--surface); color: var(--fg); border: 1px solid var(--line); border-radius: 10px; padding: 18px; }
+  .tile-settings::backdrop { background: rgb(0 0 0 / 55%); }
+  .tile-settings h2 { margin: 0 0 4px; font-size: 17px; }
+  .tile-settings .settings-title { color: var(--muted); margin: 0 0 14px; overflow-wrap: anywhere; }
+  .settings-help { color: var(--muted); margin: 0 0 8px; font-size: 13px; }
+  .settings-list-frame { position: relative; }
+  .settings-list { display: grid; gap: 4px; max-height: 240px; overflow: auto; padding: 4px 8px; margin: 0; list-style: none; }
+  .settings-row { display: flex; align-items: center; gap: 6px; padding: 4px 6px; border: 1px solid var(--line); border-radius: 4px; }
+  .settings-row[data-dragging] .settings-key { opacity: .55; }
+  .settings-insertion { position: absolute; z-index: 2; pointer-events: none; left: 7px; right: 17px; height: 4px; border-radius: 4px; background: var(--primary); box-shadow: 0 0 0 1px var(--bg); }
+  .settings-insertion::before { content: ""; position: absolute; left: -2px; top: -2px; width: 8px; height: 8px; border-radius: 50%; background: inherit; }
+  .settings-palette-trigger { min-width: 110px; text-align: left; }
+  .settings-palette-trigger::after { content: "▾"; float: right; margin-left: 8px; color: var(--muted); }
+  .settings-key .column-visibility-name { display: inline-block; max-width: 100%; vertical-align: middle; }
+  .settings-row label, .settings-key { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .tile-settings .settings-grip { color: var(--muted); cursor: grab; background: transparent; border-color: transparent; padding: 2px 4px; }
+  .tile-settings button, .tile-settings select { color: var(--fg); background: var(--raised); border: 1px solid var(--line); border-radius: 4px; padding: 4px 7px; }
+  .tile-settings button:disabled { opacity: .5; }
+  .tile-settings button[type="submit"] { color: var(--on-accent); background: var(--primary); }
+  .tile-settings button:not(:disabled):hover, .tile-settings select:hover { background: var(--line); border-color: var(--highlight); color: var(--fg); }
+  .tile-settings button[type="submit"]:not(:disabled):hover { background: var(--highlight); color: var(--on-accent); }
+  .tile-settings button:focus-visible, .tile-settings select:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+  .settings-swatch { flex: 0 0 12px; height: 12px; border: 1px solid var(--line); border-radius: 50%; }
+  .settings-preview { min-height: 40px; margin: 12px 0; overflow: auto; }
+  .settings-preview:has(canvas) { height: 200px; position: relative; }
+  .settings-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 10px; }
+  .settings-actions [data-reset] { margin-right: auto; }
+  .settings-error { color: var(--fail); margin: 0; }
   #result-body { overflow-x: auto; }
 
   .facet-search { width: 100%; font: inherit; font-size: 13px; background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: 5px; padding: 7px 11px; margin-bottom: 6px; }
@@ -425,19 +453,21 @@
   .facet-clear:hover { color: var(--primary); }
   .facet-group { margin-bottom: 14px; }
   .facet-col { display: flex; align-items: center; gap: 6px; font-size: 11px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); margin-bottom: 6px; }
-  .facet-col .fc-name { position: relative; flex: 0 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; transition: color 0.28s ease; }
+  .facet-col .fc-name { flex: 0 1 auto; min-width: 0; }
+  .column-visibility-name { position: relative; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; transition: color 0.28s ease; }
   /* Strike-through drawn as a line that scales in from the left, so toggling a
      column off/on animates (text-decoration can't be transitioned). */
-  .facet-col .fc-name::after { content: ""; position: absolute; left: 0; right: 0; top: 50%; height: 1px; background: currentColor; transform: scaleX(0); transform-origin: left center; transition: transform 0.28s ease; }
-  .facet-col.col-hidden .fc-name { color: var(--faint); }
-  .facet-col.col-hidden .fc-name::after { transform: scaleX(1); }
-  .facet-col .eye { display: inline-flex; align-items: center; justify-content: center; flex: none; background: none; border: 0; color: var(--faint); cursor: pointer; padding: 2px; margin: -2px -2px -2px auto; border-radius: 4px; opacity: 0.55; transition: opacity 0.12s, color 0.12s; }
-  .facet-col .eye svg { display: block; }
-  .facet-col:hover .eye, .facet-col .eye.off { opacity: 1; }
-  .facet-col .eye:hover { color: var(--primary); background: var(--raised); }
-  .facet-col .eye.off { color: var(--primary); }
-  .facet-col .eye svg { transform-origin: center; }
-  .facet-col .eye.blink svg { animation: eye-blink 0.3s ease; }
+  .column-visibility-name::after { content: ""; position: absolute; left: 0; right: 0; top: 50%; height: 1px; background: currentColor; transform: scaleX(0); transform-origin: left center; transition: transform 0.28s ease; }
+  .col-hidden .column-visibility-name { color: var(--faint); }
+  .col-hidden .column-visibility-name::after { transform: scaleX(1); }
+  :is(.facet-col, .settings-row) .eye { display: inline-flex; align-items: center; justify-content: center; flex: none; background: none; border: 0; color: var(--faint); cursor: pointer; padding: 2px; margin: -2px -2px -2px auto; border-radius: 4px; opacity: 0.55; transition: opacity 0.12s, color 0.12s; }
+  :is(.facet-col, .settings-row) .eye svg { display: block; }
+  :is(.facet-col, .settings-row):hover .eye, :is(.facet-col, .settings-row) .eye.off { opacity: 1; }
+  :is(.facet-col, .settings-row) .eye:hover { color: var(--primary); background: var(--raised); }
+  :is(.facet-col, .settings-row) .eye.off { color: var(--primary); }
+  :is(.facet-col, .settings-row) .eye svg { transform-origin: center; }
+  :is(.facet-col, .settings-row) .eye.blink svg { animation: eye-blink 0.3s ease; }
+  .settings-row .eye { margin: 0; padding: 4px; opacity: .85; }
   @keyframes eye-blink { 0% { transform: scaleY(0.1); opacity: 0.35; } 55% { transform: scaleY(1.2); } 100% { transform: scaleY(1); opacity: 1; } }
   .facet-val { display: grid; grid-template-columns: 14px 1fr auto; align-items: center; gap: 8px; width: 100%; text-align: left; font: inherit; font-size: 12px; background: none; border: 0; color: var(--fg); cursor: pointer; padding: 4px 6px; border-radius: 4px; position: relative; }
   .facet-val:hover { background: var(--raised); }
@@ -1289,8 +1319,8 @@
     .subtitle, .seg-counts { display: none; }
   }
   @media (prefers-reduced-motion: reduce) { .entry.fresh { animation: none; } .conn.live .cursor { animation: none; }
-    .hist .bar, .toprow .tbar, .box-iqr, .box-med, .stat-card, .facet-col .fc-name, .facet-col .fc-name::after, .facet-panel, .facet-backdrop { transition: none; }
-    .facet-col .eye.blink svg { animation: none; }
+    .hist .bar, .toprow .tbar, .box-iqr, .box-med, .stat-card, .column-visibility-name, .column-visibility-name::after, .facet-panel, .facet-backdrop { transition: none; }
+    :is(.facet-col, .settings-row) .eye.blink svg { animation: none; }
     .panels.enter .panel, .panel.updated { animation: none; }
     .stat-nums, .facet-val .fbar { transition: none; } }
 </style>
@@ -2348,10 +2378,20 @@
   // slashed eye = hidden. Clicking it removes/restores that column from the table.
   const EYE_ON = `<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M1 8s2.6-4.5 7-4.5S15 8 15 8s-2.6 4.5-7 4.5S1 8 1 8Z"/><circle cx="8" cy="8" r="1.9"/></svg>`;
   const EYE_OFF = `<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6.3 3.8A6.6 6.6 0 0 1 8 3.5c4.4 0 7 4.5 7 4.5a13 13 0 0 1-2 2.5M4 4.6A12.5 12.5 0 0 0 1 8s2.6 4.5 7 4.5a6.5 6.5 0 0 0 2.6-.5"/><path d="M2 2l12 12"/></svg>`;
+  function updateColumnEye(button, hidden, title) {
+    button.classList.toggle("off", hidden);
+    button.innerHTML = hidden ? EYE_OFF : EYE_ON;
+    button.title = title;
+    button.setAttribute("aria-label", title);
+    button.closest(".facet-col, .settings-row")?.classList.toggle("col-hidden", hidden);
+    button.classList.remove("blink");
+    void button.offsetWidth;
+    button.classList.add("blink");
+  }
   function facetHead(name) {
     const hidden = state.hidden.includes(name);
     const t = hidden ? "show column in table" : "hide column from table";
-    return `<div class="facet-col${hidden ? " col-hidden" : ""}"><span class="fc-name" title="${attr(name)}">${esc(name)}</span><button class="eye${hidden ? " off" : ""}" data-eye="${attr(name)}" title="${t}" aria-label="${t}">${hidden ? EYE_OFF : EYE_ON}</button></div>`;
+    return `<div class="facet-col${hidden ? " col-hidden" : ""}"><span class="fc-name column-visibility-name" title="${attr(name)}">${esc(name)}</span><button class="eye${hidden ? " off" : ""}" data-eye="${attr(name)}" title="${t}" aria-label="${t}">${hidden ? EYE_OFF : EYE_ON}</button></div>`;
   }
   // Merge a column's NULL bucket into its count-descending values list. Each
   // entry is {value, count} or {nul: true, count} for the NULL bucket.
@@ -3619,14 +3659,21 @@
 
   // ---- picker (combobox popover + ⌘K palette) ---------------------------
   let currentPicker = null;
-  function closePicker() { if (currentPicker) { currentPicker.remove(); currentPicker = null; } }
+  function closePicker() {
+    if (!currentPicker) return;
+    const picker = currentPicker;
+    currentPicker = null;
+    picker.remove();
+    picker.onDismiss?.();
+  }
   function openPicker(opts) {
     closePicker();
     const layer = document.createElement("div");
     layer.className = opts.anchor ? "pick-pop" : "pick-overlay";
     const foot = opts.foot ? `<div class="pick-foot">${esc(opts.foot)}</div>` : "";
     layer.innerHTML = `<div class="pick-box"><div class="pick-search"><span class="pick-prompt">❯</span><input class="pick-input" type="text" placeholder="${attr(opts.placeholder || "filter…")}" /></div><ul class="pick-list"></ul>${opts.action ? `<button class="pick-action" data-pick-action>${esc(opts.action.label)}${opts.action.beta?'<span class="beta-badge">beta</span>':""}<span>${esc(opts.action.hint || "")}</span></button>` : ""}${foot}</div>`;
-    document.body.appendChild(layer);
+    (opts.container || document.body).appendChild(layer);
+    layer.onDismiss = opts.onDismiss;
     const box = layer.querySelector(".pick-box");
     if (opts.className) box.classList.add(opts.className);
     if (opts.anchor) {
@@ -3675,7 +3722,15 @@
     const actionButton = box.querySelector("[data-pick-action]");
     if (actionButton) actionButton.addEventListener("click", () => { closePicker(); opts.action.go(); });
     layer.addEventListener("mousedown", (e) => { if (e.target === layer) closePicker(); });
-    draw(); input.focus();
+    draw();
+    if (opts.container && opts.anchor) {
+      const scale = Number.parseFloat(getComputedStyle(document.documentElement).zoom) || 1;
+      const rect = opts.anchor.getBoundingClientRect();
+      const height = box.getBoundingClientRect().height;
+      const top = rect.bottom + height + 8 <= window.innerHeight ? rect.bottom + 4 : rect.top - height - 4;
+      box.style.top = Math.max(8, Math.min(top, window.innerHeight - height - 8)) / scale + "px";
+    }
+    input.focus();
     currentPicker = layer;
   }
   function openDbCombo(anchor) {
@@ -5399,8 +5454,10 @@
     }
     const d = tileData[name]; if (!d) { toast("table is still loading", true); return; }
     const q = (state.tileFilter[name] || "").trim().toLowerCase();
-    const rows = q ? d.rows.filter((r) => r.some((v) => String(v ?? "").toLowerCase().includes(q))) : d.rows;
-    copyRichTable(d.cols, rows, d.db, d.table);
+    const indices = tableDisplayIndices(d.cols, d.chart.display);
+    if (!indices.length) { toast("All columns are hidden", true); return; }
+    const rows = matchingTileRows(d.rows, q, indices);
+    copyRichTable(indices.map((i) => d.cols[i]), rows.map((row) => indices.map((i) => row[i])), d.db, d.table);
   }
   // Hide a panel into the TOC's trash section (restored by clicking it there).
   const SVG_TRASH_X = '<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg>';
@@ -5410,6 +5467,12 @@
   }
   function zoomTileBtn(name) {
     return `<button class="panel-act icon" data-zoom="${attr(name)}" title="Expand" aria-label="Expand"><svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M9 2h5v5M14 2l-5.5 5.5M7 14H2V9M2 14l5.5-5.5"/></svg></button>`;
+  }
+  const DISPLAY_CHARTS = new Set(["bar", "stacked", "line", "area", "scatter", "pie"]);
+  function tileSettingsButton(kind, name) {
+    if (kind !== "table" && !DISPLAY_CHARTS.has(kind)) return "";
+    return `<button class="panel-act icon" data-tile-settings="${attr(name)}" title="Tile settings" aria-label="Tile settings">
+      <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true"><path d="m6.4 1.5-.5 1.9-1.4.8-1.9-.5-1.5 2.6 1.4 1.4v1.6l-1.4 1.4 1.5 2.6 1.9-.5 1.4.8.5 1.9h3l.5-1.9 1.4-.8 1.9.5 1.5-2.6-1.4-1.4V7.7l1.4-1.4-1.5-2.6-1.9.5-1.4-.8-.5-1.9z" transform="translate(.1 -.5)"/><circle cx="8" cy="8" r="2.1"/></svg></button>`;
   }
   function panelHtml(t) {
     if (t.type === "section") {
@@ -5462,7 +5525,7 @@
     const grip = kind === "heatmap" || kind === "box" || kind === "quadrant" || kind === "map" || kind === "timeline" || kind === "incident" || kind === "sequence" || kind === "topology" || kind === "flame" || kind === "todo" ? "" : gripHtml(t.name);
     return `<div class="panel${wide ? " full-bleed" : ""}" data-tile="${attr(t.name)}">
       <div class="panel-bar"><span class="panel-title">${esc(t.title || t.name)}</span><span class="panel-name">${esc(kind)}</span>${filt}
-        <span class="panel-actions no-screenshot">${topologyControls}${mapToggle}${sqlBtn}${mermaidBtn}${presentBtn}${widenBtn}${contractBtn}${kind === "table" ? copyTileBtn(t.name, "Copy filtered table") : ""}${copyImgBtn(t.name)}${zoomBtn}${explore}${trashBtn(t.name)}</span></div>
+        <span class="panel-actions no-screenshot">${topologyControls}${mapToggle}${sqlBtn}${mermaidBtn}${presentBtn}${widenBtn}${contractBtn}${kind === "table" ? copyTileBtn(t.name, "Copy filtered table") : ""}${copyImgBtn(t.name)}${zoomBtn}${explore}${tileSettingsButton(kind, t.name)}${trashBtn(t.name)}</span></div>
       <div class="panel-body"><div class="panel-chart"></div>${cap}</div>${grip}</div>`;
   }
   // ---- per-tile height (drag the bottom-right grip; per-browser) ---------
@@ -5605,16 +5668,19 @@
     }
     return `SELECT * FROM (\n${source}\n) AS muckdb_tile LIMIT ${tileRowLimit(t) + 1}`;
   }
+  async function queryTile(t) {
+    const data = await (await fetch("/api/query?" + new URLSearchParams({ db: t.db, sql: tileQuerySql(t) }))).json();
+    if (data.error) throw new Error(data.error);
+    return data;
+  }
   async function loadTileChart(t) {
     const slot = document.querySelector(`[data-tile="${cssEsc(t.name)}"] .panel-chart`);
     if (!slot) return;
     const fadedSeriesKey = `${state.selSession || ""}/${t.name}`;
     const limit = tileRowLimit(t);
-    const sql = tileQuerySql(t);
     let data;
-    try { data = await (await fetch("/api/query?" + new URLSearchParams({ db: t.db, sql }))).json(); }
+    try { data = await queryTile(t); }
     catch (e) { slot.innerHTML = `<div class="note err">${esc(String(e))}</div>`; return; }
-    if (data.error) { slot.innerHTML = `<div class="note err">${esc(data.error)}</div>`; return; }
     const cols = data.columns || [], rows = data.rows || [];
     if (!slot.isConnected) return;
     // A live value refresh recreates the Chart.js instance. Retain legend
@@ -5737,16 +5803,301 @@
     }
     return extreme;
   }
+  function orderDisplayItems(items, order, key = (item) => item) {
+    if (!order?.length) return items;
+    const ranks = new Map(order.map((value, index) => [value, index]));
+    return [...items].sort((a, b) => (ranks.get(key(a)) ?? order.length) - (ranks.get(key(b)) ?? order.length));
+  }
+  function tableDisplayIndices(cols, display) {
+    const hidden = new Set(display?.hidden_columns);
+    return orderDisplayItems(cols.map((_, i) => i), display?.column_order, (i) => cols[i])
+      .filter((i) => !hidden.has(cols[i]));
+  }
+  function matchingTileRows(rows, q, indices) {
+    return q ? rows.filter((row) => indices.some((i) => String(row[i] ?? "").toLowerCase().includes(q))) : rows;
+  }
+  async function openTileSettings(name, trigger) {
+    const tile = sessionTile(name);
+    const session = state.selSession;
+    if (!tile || !session || document.querySelector(".tile-settings[open]")) return;
+    const spec = tile.chart || {};
+    const kind = spec.kind || "table";
+    const table = kind === "table";
+    const dialog = document.createElement("dialog");
+    dialog.className = "tile-settings";
+    dialog.setAttribute("aria-labelledby", "tile-settings-heading");
+    dialog.innerHTML = `<form>
+      <h2 id="tile-settings-heading">Tile settings</h2>
+      <p class="settings-title">${esc(tile.title || name)}</p>
+      <p class="settings-help" id="tile-settings-help"></p>
+      <div class="settings-list-frame">
+        <ul class="settings-list" aria-describedby="tile-settings-help" aria-label="${table ? "Columns" : "Chart keys"}"></ul>
+        <div class="settings-insertion" aria-hidden="true" hidden></div>
+      </div>
+      <div class="settings-preview" aria-label="Preview">Loading preview…</div>
+      <p class="settings-error" role="alert"></p>
+      <div class="settings-actions"><button type="button" data-reset disabled>Reset to defaults</button>
+        <button type="button" data-cancel autofocus>Cancel</button><button type="submit" disabled>Save</button></div>
+    </form>`;
+    const form = dialog.querySelector("form");
+    const list = dialog.querySelector(".settings-list");
+    const preview = dialog.querySelector(".settings-preview");
+    const insertion = dialog.querySelector(".settings-insertion");
+    const error = dialog.querySelector(".settings-error");
+    const save = dialog.querySelector('[type="submit"]');
+    const reset = dialog.querySelector("[data-reset]");
+    const cancel = dialog.querySelector("[data-cancel]");
+    let chart;
+    dialog.addEventListener("close", () => {
+      chart?.destroy();
+      if (dialog.contains(currentPicker)) closePicker();
+      dialog.remove();
+      const panel = document.querySelector(`[data-tile="${cssEsc(name)}"]`);
+      (trigger.isConnected ? trigger : panel?.querySelector("[data-tile-settings]"))?.focus();
+    });
+    cancel.onclick = () => dialog.close();
+    document.body.append(dialog);
+    dialog.showModal();
+
+    let cols, rows, sourceKeys, fixedOrder;
+    try {
+      const data = await queryTile(tile);
+      if (!dialog.open) return;
+      cols = data.columns || [];
+      rows = (data.rows || []).slice(0, tileRowLimit(tile));
+      const config = table ? null : chartConfig(kind, { ...spec, display: {} }, cols, rows, tile.db, tile.view);
+      sourceKeys = [...new Set(table ? cols : config.settingsColors.keys())];
+      fixedOrder = config?.settingsFixedOrder || sourceKeys.length < 2;
+    } catch (e) {
+      error.textContent = e.message;
+      preview.replaceChildren();
+      return;
+    }
+    const help = dialog.querySelector(".settings-help");
+    const controls = table ? "Click the eye to show or hide a column." : "Choose a palette slot to pin a key’s colour. Automatic follows the chart’s palette order.";
+    help.textContent = fixedOrder ? controls : `${controls} Drag the grip to reorder. With a keyboard, press Tab until the grip is outlined, then press ↑ or ↓.`;
+    const starting = spec.display || {};
+    const orderField = table ? "column_order" : "key_order";
+    const keySet = new Set(sourceKeys);
+    let order, hidden, pins, resetPending = false;
+    let keyColors = new Map();
+    let automaticColors = new Map();
+    function restore(display) {
+      order = orderDisplayItems([...sourceKeys], display[orderField]);
+      hidden = new Set(display.hidden_columns);
+      pins = new Map(Object.entries(display.palette_slots || {}));
+    }
+    restore(starting);
+
+    function renderPreview() {
+      chart?.destroy();
+      chart = undefined;
+      preview.replaceChildren();
+      if (table) {
+        const display = { column_order: order, hidden_columns: [...hidden] };
+        const indices = tableDisplayIndices(cols, display);
+        if (!indices.length) preview.textContent = "All columns are hidden.";
+        else preview.innerHTML = miniTable(cols, rows.slice(0, 4), tile.db, tile.view, false, 4, false,
+          tableExtremes(cols, rows, spec), indices);
+      } else {
+        const display = { key_order: order, palette_slots: Object.fromEntries(pins) };
+        const config = chartConfig(kind, { ...spec, display }, cols, rows, tile.db, tile.view);
+        keyColors = config.settingsColors;
+        automaticColors = pins.size
+          ? chartConfig(kind, { ...spec, trend: false, display: { key_order: order } }, cols, rows, tile.db, tile.view).settingsColors
+          : keyColors;
+        if (rows.length) {
+          const canvas = document.createElement("canvas");
+          preview.append(canvas);
+          config.options.animation = false;
+          chart = new Chart(canvas, config);
+        } else {
+          preview.textContent = "No rows to preview.";
+        }
+      }
+    }
+
+    function renderList(focusIndex, focusControl) {
+      list.innerHTML = order.map((key, index) => {
+        const slot = pins.get(key);
+        const label = key || "(empty)";
+        const grip = fixedOrder ? "" : `<button type="button" class="settings-grip" draggable="true" aria-label="Reorder ${attr(label)}" aria-describedby="tile-settings-help" title="Drag to reorder">⠿</button>`;
+        const isHidden = hidden.has(key);
+        const eyeLabel = `${isHidden ? "Show" : "Hide"} column ${label}`;
+        const control = table
+          ? `<span class="settings-key"><span class="column-visibility-name" title="${attr(label)}">${esc(label)}</span></span><button type="button" class="eye${isHidden ? " off" : ""}" data-settings-eye aria-label="${attr(eyeLabel)}" title="${attr(eyeLabel)}">${isHidden ? EYE_OFF : EYE_ON}</button>`
+          : `<span class="settings-swatch" aria-hidden="true" style="background:${attr(keyColors.get(key) || "transparent")}"></span>
+            <span class="settings-key">${esc(label)}</span>
+            <button type="button" class="settings-palette-trigger" data-settings-palette aria-haspopup="dialog" aria-label="Palette slot for ${attr(label)}">${slot ? `Slot ${slot}` : "Automatic"}</button>`;
+        return `<li class="settings-row${isHidden ? " col-hidden" : ""}" data-index="${index}">${grip}${control}</li>`;
+      }).join("");
+      if (focusControl) list.children[focusIndex]?.querySelector(focusControl)?.focus();
+    }
+    function refreshSettings(focusIndex, focusControl) {
+      renderPreview();
+      renderList(focusIndex, focusControl);
+    }
+    function moveKey(from, to, focusControl) {
+      if (to < 0 || to >= order.length || to === from || save.disabled) return;
+      order.splice(to, 0, ...order.splice(from, 1));
+      refreshSettings(to, focusControl);
+    }
+    list.addEventListener("keydown", (event) => {
+      const grip = event.target.closest(".settings-grip");
+      if (!grip || !["ArrowUp", "ArrowDown"].includes(event.key)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const index = Number(grip.closest("[data-index]").dataset.index);
+      moveKey(index, index + (event.key === "ArrowUp" ? -1 : 1), ".settings-grip");
+    });
+    list.addEventListener("click", (event) => {
+      const button = event.target.closest("[data-settings-eye], [data-settings-palette]");
+      if (!button) return;
+      const index = Number(button.closest("[data-index]").dataset.index);
+      const key = order[index], label = key || "(empty)";
+      if (button.hasAttribute("data-settings-eye")) {
+        const hide = !hidden.has(key);
+        if (hide) hidden.add(key);
+        else hidden.delete(key);
+        updateColumnEye(button, hide, `${hide ? "Show" : "Hide"} column ${label}`);
+        renderPreview();
+        return;
+      }
+      openPicker({
+        anchor: button, container: dialog, minWidth: 160, placeholder: "Filter palette slots",
+        selectedIndex: pins.get(key) || 0,
+        onDismiss: () => { if (dialog.open) button.focus(); },
+        items: [
+          { label: "Automatic", swatch: [automaticColors.get(key) || "transparent"], slot: 0 },
+          ...Array.from({ length: DISPLAY_PALETTE_SLOTS }, (_, i) => ({
+            label: `Slot ${i + 1}`, swatch: [displayPaletteColor(i + 1)], slot: i + 1,
+          })),
+        ],
+        onPick: ({ slot }) => {
+          if (slot) pins.set(key, slot);
+          else pins.delete(key);
+          refreshSettings(index, "[data-settings-palette]");
+        },
+      });
+    });
+    let dragging = null, dragY = null;
+    function stopSettingsDrag() {
+      list.children[dragging]?.removeAttribute("data-dragging");
+      dragging = dragY = null;
+      insertion.hidden = true;
+    }
+    list.addEventListener("dragstart", (event) => {
+      if (save.disabled || !event.target.closest(".settings-grip")) return;
+      const row = event.target.closest("[data-index]");
+      dragging = Number(row.dataset.index);
+      row.setAttribute("data-dragging", "");
+      event.dataTransfer.setData("text/plain", String(dragging));
+      event.dataTransfer.effectAllowed = "move";
+    });
+    function insertionIndex(y) {
+      let lo = 0, hi = order.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >>> 1;
+        const rect = list.children[mid].getBoundingClientRect();
+        if (y < rect.top + rect.height / 2) hi = mid;
+        else lo = mid + 1;
+      }
+      return lo;
+    }
+    function updateInsertion() {
+      if (dragging === null || dragY === null) return;
+      const index = insertionIndex(dragY);
+      insertion.hidden = index === dragging || index === dragging + 1;
+      if (insertion.hidden) return;
+      const bounds = list.getBoundingClientRect();
+      const scale = bounds.height / list.offsetHeight;
+      const edge = index === order.length
+        ? list.lastElementChild.getBoundingClientRect().bottom
+        : list.children[index].getBoundingClientRect().top;
+      insertion.style.top = Math.max(2, Math.min(list.clientHeight - 6, (edge - bounds.top) / scale - 2)) + "px";
+    }
+    list.addEventListener("dragover", (event) => {
+      if (dragging === null) return;
+      event.preventDefault();
+      dragY = event.clientY;
+      updateInsertion();
+    });
+    list.addEventListener("scroll", updateInsertion, { passive: true });
+    list.addEventListener("dragleave", (event) => {
+      const bounds = list.getBoundingClientRect();
+      const inside = event.clientX >= bounds.left && event.clientX < bounds.right
+        && event.clientY >= bounds.top && event.clientY < bounds.bottom;
+      if (!inside && !list.contains(event.relatedTarget)) {
+        dragY = null;
+        insertion.hidden = true;
+      }
+    });
+    list.addEventListener("drop", (event) => {
+      if (dragging === null) return;
+      event.preventDefault();
+      const from = dragging, index = insertionIndex(event.clientY);
+      stopSettingsDrag();
+      moveKey(from, index > from ? index - 1 : index);
+    });
+    list.addEventListener("dragend", stopSettingsDrag);
+
+    reset.onclick = () => {
+      resetPending = true;
+      restore({});
+      refreshSettings();
+    };
+    const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+    form.onsubmit = async (event) => {
+      event.preventDefault();
+      if (save.disabled) return;
+      const base = resetPending ? {} : starting;
+      const patch = {};
+      if (!fixedOrder && !same(order, orderDisplayItems(sourceKeys, base[orderField]))) {
+        patch[orderField] = [...order, ...(base[orderField] || []).filter((key) => !keySet.has(key))];
+      }
+      if (table) {
+        const hiddenColumns = [...hidden];
+        if (!same(hiddenColumns, base.hidden_columns || [])) patch.hidden_columns = hiddenColumns;
+      } else {
+        const prior = new Map(Object.entries(base.palette_slots || {}));
+        const changes = [...new Set([...prior.keys(), ...pins.keys()])]
+          .filter((key) => prior.get(key) !== pins.get(key));
+        if (changes.length) patch.palette_slots = Object.fromEntries(changes.map((key) => [key, pins.get(key) ?? null]));
+      }
+      if (!resetPending && !Object.keys(patch).length) { dialog.close(); return; }
+      save.disabled = reset.disabled = cancel.disabled = true;
+      list.inert = true;
+      error.textContent = "";
+      try {
+        const response = await fetch("/api/session/settings", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ session, tile: name, patch, reset: !!resetPending }),
+        });
+        const result = await response.json();
+        if (!response.ok || result.error) throw new Error(result.error || "Could not save settings");
+        if (state.selSession === session) await loadSession(session, false);
+        dialog.close();
+      } catch (e) {
+        error.textContent = e.message;
+        save.disabled = reset.disabled = cancel.disabled = false;
+        list.inert = false;
+      }
+    };
+    dialog.addEventListener("cancel", (event) => { if (cancel.disabled) event.preventDefault(); });
+    save.disabled = reset.disabled = false;
+    refreshSettings();
+  }
   function renderTileTable(name) {
     const slot = document.querySelector(`[data-tile="${cssEsc(name)}"] .panel-chart`);
     const d = tileData[name];
     if (!slot || !d) return;
     const q = (state.tileFilter[name] || "").trim().toLowerCase();
-    const rows = q ? d.rows.filter((r) => r.some((v) => String(v ?? "").toLowerCase().includes(q))) : d.rows;
+    const indices = tableDisplayIndices(d.cols, d.chart.display);
+    const rows = matchingTileRows(d.rows, q, indices);
     slot.style.height = "auto";
     const fresh = document.createElement("div");
-    fresh.innerHTML = rows.length
-      ? miniTable(d.cols, rows, d.db, d.table, state.tableShrunk[name], TILE_TABLE_ROWS, !!q, tableExtremes(d.cols, rows, d.chart))
+    fresh.innerHTML = !indices.length ? '<div class="note">All columns are hidden.</div>' : rows.length
+      ? miniTable(d.cols, rows, d.db, d.table, state.tableShrunk[name], TILE_TABLE_ROWS, !!q, tableExtremes(d.cols, rows, d.chart), indices)
       : `<div class="note" style="padding:6px 12px">no rows match “${esc(q)}”.</div>`;
     patchLiveContent(slot, fresh);
     applyTileHeight(name);
@@ -8708,11 +9059,12 @@
       + `</span>`;
   }
   const TILE_TABLE_ROWS = 20;
-  function miniTable(cols, rows, db, table, shrunk, limit, filtered, extremes) {
-    const head = cols.map((c) => `<th>${esc(c)}</th>`).join("");
+  function miniTable(cols, rows, db, table, shrunk, limit, filtered, extremes, indices = cols.map((_, i) => i)) {
+    const head = indices.map((i) => `<th>${esc(cols[i])}</th>`).join("");
     const shown = rows.slice(0, limit || 100);
     const au = autoEpochUnits(cols, shown, db, table);
-    const body = shown.map((r) => "<tr>" + r.map((v, i) => {
+    const body = shown.map((r) => "<tr>" + indices.map((i) => {
+      const v = r[i];
       const html = cell(v, cols[i], table, db, au[i], false, r, cols);
       if (!extremes || v === null || v === undefined || typeof v === "boolean" || typeof v === "object" || String(v).trim() === "") return html;
       const value = Number(v);
@@ -9757,8 +10109,22 @@
     },
     beforeDestroy(chart) { if (chart.$muckTimeTickTip) chart.$muckTimeTickTip.remove(); },
   };
+  const DISPLAY_PALETTE_SLOTS = 8;
+  function displayPaletteColor(slot) {
+    return (THEMES[state.theme]?.cat || PAL)[slot - 1] || PAL[(slot - 1) % PAL.length];
+  }
+  function pinnedColor(display, key) {
+    const slot = display?.palette_slots?.[key];
+    return Number.isInteger(slot) && slot >= 1 && slot <= DISPLAY_PALETTE_SLOTS ? displayPaletteColor(slot) : null;
+  }
   function chartConfig(kind, spec, cols, rows, db, table) {
     const xi = Math.max(0, cols.indexOf(spec.x || cols[0]));
+    const display = spec.display;
+    const solidBars = kind === "bar" && spec.bars === "solid" && (spec.y?.length || 1) === 1;
+    if (kind === "pie" || (solidBars && !isDateish(rows.map((row) => row[xi])) &&
+        !((colFmt(db, cols[xi], table) || {}).epoch || epochUnit(cols[xi], rows.map((row) => row[xi]))))) {
+      rows = orderDisplayItems(rows, display?.key_order, (row) => String(row[xi]));
+    }
     let ys = (spec.y && spec.y.length ? spec.y : [cols[1]]).filter((c) => cols.includes(c));
     if (!ys.length) ys = [cols[1] || cols[0]];
     const xname = cols[xi];
@@ -9868,9 +10234,10 @@
     if (kind === "pie") {
       const yi = cols.indexOf(ys[0]);
       const labels = rows.map((r) => String(r[xi]));
-      const pieCols = catColors(labels.length);
+      const automatic = catColors(labels.length);
+      const pieCols = labels.map((key, i) => pinnedColor(display, key) || automatic[i % automatic.length]);
       const fg = getComputedStyle(document.documentElement).getPropertyValue("--fg").trim() || "#e8eaec";
-      return { type: "pie", data: { labels, datasets: [{ data: rows.map((r) => +r[yi]), backgroundColor: (c) => radialSeg(pieCols[(c.dataIndex || 0) % pieCols.length])(c), borderWidth: 0, hoverOffset: 8 }] }, options: { responsive: true, maintainAspectRatio: false, layout: { padding: 12 }, plugins: { legend: { position: "right", labels: { color: fg, generateLabels: (ch) => ch.data.labels.map((l, i) => ({ text: l, fillStyle: pieCols[i % pieCols.length], strokeStyle: pieCols[i % pieCols.length], fontColor: fg, index: i })) } } } } };
+      return { settingsColors: new Map(labels.map((key, i) => [key, pieCols[i]])), type: "pie", data: { labels, datasets: [{ data: rows.map((r) => +r[yi]), backgroundColor: (c) => radialSeg(pieCols[(c.dataIndex || 0) % pieCols.length])(c), borderWidth: 0, hoverOffset: 8 }] }, options: { responsive: true, maintainAspectRatio: false, layout: { padding: 12 }, plugins: { legend: { position: "right", labels: { color: fg, generateLabels: (ch) => ch.data.labels.map((l, i) => ({ text: l, fillStyle: pieCols[i % pieCols.length], strokeStyle: pieCols[i % pieCols.length], fontColor: fg, index: i })) } } } } };
     }
     if (kind === "scatter") {
       const yi = cols.indexOf(ys[0]);
@@ -9883,20 +10250,22 @@
         o.plugins.muckTimeTickTooltip = { enabled: true, tz: axisTz };
       }
       o.plugins.legend.display = false; // one series — the title already names it
-      const sets = [{ label: ys[0], data: pts, backgroundColor: hexA(PAL[0], 0.7), borderWidth: 0, pointRadius: 2.5, pointHoverRadius: 4 }];
+      const color = hexA(pinnedColor(display, ys[0]) || PAL[0], 0.7);
+      const sets = [{ label: ys[0], data: pts, backgroundColor: color, borderWidth: 0, pointRadius: 2.5, pointHoverRadius: 4 }];
       if (spec.trend) { const t = trendDataset(pts, true); if (t) sets.push(t); }
-      return { type: "scatter", data: { datasets: sets }, options: o };
+      return { settingsColors: new Map([[ys[0], color]]), type: "scatter", data: { datasets: sets }, options: o };
     }
     const stacked = kind === "stacked";
     const type = kind === "line" || kind === "area" ? "line" : "bar";
     const colorIndex = type === "line" && spec.color ? cols.indexOf(spec.color) : -1;
     const groups = colorIndex >= 0 ? [...new Set(rows.map((r) => r[colorIndex]))] : null;
-    const series = groups
+    const sourceSeries = groups
       ? groups.flatMap((group) => ys.map((column) => ({
         column, label: ys.length === 1 ? String(group ?? "NULL") : `${group ?? "NULL"} · ${column}`,
         rows: rows.filter((r) => r[colorIndex] === group),
       })))
       : ys.map((column) => ({ column, label: column, rows }));
+    const series = orderDisplayItems(sourceSeries, display?.key_order, (item) => item.label);
     const categoryValues = groups && !continuousX ? [...new Set(rows.map((r) => r[xi]))] : null;
     const single = series.length === 1 && !stacked;
     const band = kind === "line" && Array.isArray(spec.band) && spec.band.length === 2
@@ -9926,10 +10295,12 @@
         spanGaps: false,
       }];
     }) : [];
+    const settingsColors = new Map();
     const datasets = [...bandDatasets, ...series.map((series, i) => {
       const c = series.column;
       const yi = cols.indexOf(c);
-      const col = seriesCols[i % seriesCols.length];
+      const pin = pinnedColor(display, series.label);
+      const col = pin || seriesCols[i % seriesCols.length];
       // Bars: a single series is either one left→right gradient (continuous data,
       // the default) or, with --bars solid, a different palette colour per bar
       // (categorical data like HTTP methods). Grouped series stay solid-per-series.
@@ -9939,17 +10310,26 @@
         if (single) {
           if (spec.bars === "solid") {
             const cc = catColors(rows.length);
-            bg = (ctx) => cc[(ctx.dataIndex || 0) % cc.length];
-          } else bg = bargradN(BARGRAD);
+            const colors = xvals.map((value, index) => pinnedColor(display, String(value)) || cc[index % cc.length]);
+            xvals.forEach((value, index) => settingsColors.set(String(value), colors[index]));
+            bg = (ctx) => colors[ctx.dataIndex || 0];
+          } else {
+            bg = pin || bargradN(BARGRAD);
+            const stops = gradStops(BARGRAD.length ? BARGRAD : GRAD2);
+            settingsColors.set(series.label, pin || `linear-gradient(${stops.map(({col, pos}) => `${col} ${pos * 100}%`).join(",")})`);
+          }
         } else {
           bg = col;
+          settingsColors.set(series.label, col);
         }
         border = "transparent";
       } else if (kind === "area") {
-        bg = single ? vgrad(GRAD2[0], 0.42, 0.02) : vgrad(col, 0.34, 0.02);
-        border = single ? GRAD2[0] : col;
+        bg = single ? vgrad(pin || GRAD2[0], 0.42, 0.02) : vgrad(col, 0.34, 0.02);
+        border = single ? pin || GRAD2[0] : col;
+        settingsColors.set(series.label, border);
       } else {
         bg = col;
+        settingsColors.set(series.label, col);
       }
       const byCategory = categoryValues ? new Map(series.rows.map((r) => [r[xi], r])) : null;
       const values = continuousX ? series.rows.map((r) => ({ x: xv(r), y: yv(r, yi) }))
@@ -10020,7 +10400,8 @@
         }
       : (a, b) => a.datasetIndex - b.datasetIndex;
     o.plugins.legend.display = !single; // a lone series needs no legend — the title says it
-    return { type, data, options: o };
+    return { settingsColors,
+      settingsFixedOrder: solidBars && timeX, type, data, options: o };
   }
   // Resolve a tile's target/threshold/event markers into pixel-resolvable values.
   // targets & thresholds are horizontal (numeric y); events are vertical (x).
@@ -10341,12 +10722,7 @@
     // icon can play its blink animation — a fresh node wouldn't transition.
     document.querySelectorAll("#facet-body .eye").forEach((btn) => {
       if (btn.dataset.eye !== column) return;
-      btn.classList.toggle("off", hide);
-      btn.innerHTML = hide ? EYE_OFF : EYE_ON;
-      const t = hide ? "show column in table" : "hide column from table";
-      btn.title = t; btn.setAttribute("aria-label", t);
-      const head = btn.closest(".facet-col"); if (head) head.classList.toggle("col-hidden", hide);
-      btn.classList.remove("blink"); void btn.offsetWidth; btn.classList.add("blink");
+      updateColumnEye(btn, hide, hide ? "show column in table" : "hide column from table");
     });
     if (state.subview === "rows") loadRows();
     syncUrl(false);
@@ -10597,6 +10973,8 @@
     if (present) { toggleTilePresentation(present.dataset.presentation, present); return; }
     const tr = ev.target.closest("[data-trash]"); if (tr) { trashTile(tr.dataset.trash); return; }
     const rs = ev.target.closest("[data-restore]"); if (rs) { restoreTile(rs.dataset.restore); return; }
+    const settings = ev.target.closest("[data-tile-settings]");
+    if (settings) { openTileSettings(settings.dataset.tileSettings, settings); return; }
     const zm = ev.target.closest("[data-zoom]"); if (zm) { zoomTile(zm.dataset.zoom); return; }
     const mm = ev.target.closest("[data-mapmode]");
     if (mm) {
