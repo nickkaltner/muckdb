@@ -730,6 +730,9 @@
      tooltip visually consistent with the rich SVG hover card. */
   .chart-time-tip { position: fixed; z-index: 200; pointer-events: none; display: none; max-width: 280px; background: var(--raised); color: var(--fg); border: 1px solid var(--line); border-radius: 7px; padding: 7px 9px; font-size: 11.5px; line-height: 1.4; box-shadow: 0 8px 24px rgba(0,0,0,0.35); }
   .chart-time-tip.show { display: block; }
+  .wm-tip, .chart-time-tip { display: block; visibility: hidden; opacity: 0; transition: opacity 600ms ease-out, visibility 0s linear 600ms; }
+  .wm-tip.show, .chart-time-tip.show { visibility: visible; opacity: 1; transition: opacity 220ms ease-out, visibility 0s; }
+  @media (prefers-reduced-motion: reduce) { .wm-tip, .chart-time-tip, .wm-tip.show, .chart-time-tip.show { transition: none; } }
   .wm-tip-head { font-family: var(--mono); font-size: 10px; color: var(--faint); }
   .wm-tip-sub { color: var(--muted); margin: 1px 0 4px; }
   .wm-tip-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 1px; }
@@ -10039,7 +10042,7 @@
               : [{ datasetIndex: meta.index, index }];
             chart.setActiveElements(active); chart.tooltip.setActiveElements(active, { x: p.x, y: (p.y + p.base) / 2 }); chart.update("none");
           };
-          const hide = () => { chart.setActiveElements([]); chart.tooltip.setActiveElements([], { x: 0, y: 0 }); chart.update("none"); };
+          const hide = () => { chart.setActiveElements([]); chart.tooltip.setActiveElements([], { x: 0, y: 0 }); chart.render(); };
           hit.addEventListener("pointerenter", show); hit.addEventListener("pointerleave", hide);
           layer.appendChild(hit);
         });
@@ -10990,6 +10993,9 @@
         else hide();
       }
     });
+    document.addEventListener("mouseout", (ev) => {
+      if (ev.target.closest?.(".wm-x") && !ev.relatedTarget?.closest?.(".wm-x")) hide();
+    });
   })();
 
   // The routing tooltip is portalled outside the horizontally scrolling nav.
@@ -11649,9 +11655,14 @@
       },
     });
     try { Chart.defaults.font.family = "ui-monospace, Menlo, monospace"; Chart.defaults.font.size = 11; } catch (_) {}
-    // Tooltip interpolation is distracting under load: selection should feel
-    // attached to the pointer, while chart entrance animations remain intact.
-    try { Chart.defaults.plugins.tooltip.animation = false; } catch (_) {}
+    // Fade the tooltip itself, keeping its position attached to the pointer.
+    try {
+      Chart.defaults.plugins.tooltip.backgroundColor = "#000";
+      Chart.defaults.plugins.tooltip.animations = {
+        numbers: { duration: 0 },
+        opacity: { duration: (ctx) => window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : (ctx.tooltip?.getActiveElements().length ? 220 : 600), easing: "easeOutQuad" },
+      };
+    } catch (_) {}
     // Draw target/threshold (horizontal) and event (vertical) reference lines.
     try { Chart.register(muckAnnoPlugin); } catch (_) {}
     try { Chart.register(muckBrushZoom); } catch (_) {}
