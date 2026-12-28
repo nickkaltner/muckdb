@@ -38,6 +38,10 @@ pub struct TileDisplay {
     pub key_order: Vec<String>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub palette_slots: BTreeMap<String, u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bars: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub y_range: Option<String>,
 }
 
 impl TileDisplay {
@@ -59,7 +63,12 @@ impl TileDisplay {
         for (key, value) in fields {
             if !matches!(
                 key.as_str(),
-                "column_order" | "hidden_columns" | "key_order" | "palette_slots"
+                "column_order"
+                    | "hidden_columns"
+                    | "key_order"
+                    | "palette_slots"
+                    | "bars"
+                    | "y_range"
             ) {
                 bail!("unknown tile setting '{key}'");
             }
@@ -93,6 +102,16 @@ impl TileDisplay {
             && (!display.column_order.is_empty() || !display.hidden_columns.is_empty())
         {
             bail!("chart settings support key_order and palette_slots");
+        }
+        if let Some(bars) = &display.bars
+            && (kind != "bar" || !matches!(bars.as_str(), "gradient" | "solid"))
+        {
+            bail!("bars must be gradient or solid on a bar chart");
+        }
+        if let Some(range) = &display.y_range
+            && (kind != "bar" || !matches!(range.as_str(), "zero" | "tight"))
+        {
+            bail!("y_range must be zero or tight on a bar chart");
         }
         if display
             .palette_slots

@@ -645,7 +645,9 @@ muckdb session tile ops --name services --db ops.duckdb --view service_health \
   It fits a padded, rounded range around the plotted values plus `--target` and
   `--threshold` lines, making small differences in accuracy, latency, or rates
   legible. Use it only when the caption makes the truncated baseline clear; do
-  not use it when absolute magnitude is the point of comparison.
+  not use it when absolute magnitude is the point of comparison. Bar tile settings
+  offer the same choice as **Y-axis range → Fit to data**; **Include zero**
+  preserves the baseline for comparing bar lengths.
 - **Trendline — `--trend`.** Overlays a smoothed trendline (locally-weighted
   regression, so it tracks the series' actual level — edges included) on a
   single-series `bar`/`line`/`area`/`scatter` tile. The quickest way to make a

@@ -295,6 +295,10 @@ muckdb session rm <name> [--tile TILE]
   the best way to flag an important moment — a deploy, incident, or campaign. Add
   one to essentially every time series. Each is `VALUE` or `VALUE|label`, e.g.
   `--threshold '30|max'`.
+- **Y-axis range:** Keep zero for bar charts when bar lengths compare absolute
+  magnitudes. Use `--y-range tight` (or tile settings → **Y-axis range → Fit to
+  data**) to reveal small differences in rates or measurements, and state in the
+  caption that the baseline is truncated. Reference lines remain in range.
 - **Trendline — `--trend`** overlays a smoothed trendline (locally-weighted
   regression) on a single-series `bar`/`line`/`area`/`scatter` tile — add it by
   default to records/metric-over-time charts. Ignored on stacked/multi-series tiles.

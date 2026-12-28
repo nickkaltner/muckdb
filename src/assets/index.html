@@ -5823,6 +5823,7 @@
     const spec = tile.chart || {};
     const kind = spec.kind || "table";
     const table = kind === "table";
+    const hasYRange = kind === "bar";
     const dialog = document.createElement("dialog");
     dialog.className = "tile-settings";
     dialog.setAttribute("aria-labelledby", "tile-settings-heading");
@@ -5830,6 +5831,8 @@
       <h2 id="tile-settings-heading">Tile settings</h2>
       <p class="settings-title">${esc(tile.title || name)}</p>
       <p class="settings-help" id="tile-settings-help"></p>
+      ${kind === "bar" ? `<label>Bar fill <select data-settings-bars disabled><option value="gradient">Gradient</option><option value="solid">Solid categorical</option></select></label>` : ""}
+      ${hasYRange ? `<label>Y-axis range <select data-settings-y-range disabled><option value="zero">Include zero</option><option value="tight">Fit to data</option></select></label>` : ""}
       <div class="settings-list-frame">
         <ul class="settings-list" aria-describedby="tile-settings-help" aria-label="${table ? "Columns" : "Chart keys"}"></ul>
         <div class="settings-insertion" aria-hidden="true" hidden></div>
@@ -5888,6 +5891,26 @@
       pins = new Map(Object.entries(display.palette_slots || {}));
     }
     restore(starting);
+    const yRangeSelect = dialog.querySelector("[data-settings-y-range]");
+    if (yRangeSelect) {
+      yRangeSelect.value = starting.y_range || spec.y_range || "zero";
+      yRangeSelect.onchange = () => renderPreview();
+    }
+    const barsSelect = dialog.querySelector("[data-settings-bars]");
+    if (barsSelect) barsSelect.value = starting.bars || spec.bars || "gradient";
+    function updateBarKeys() {
+      if (!barsSelect) return;
+      const config = chartConfig(kind, { ...spec, bars: barsSelect.value, display: {} }, cols, rows, tile.db, tile.view);
+      sourceKeys = [...new Set(config.settingsColors.keys())];
+      fixedOrder = config.settingsFixedOrder || sourceKeys.length < 2;
+      keySet.clear();
+      sourceKeys.forEach((key) => keySet.add(key));
+      order = orderDisplayItems([...sourceKeys], order);
+    }
+    if (barsSelect) {
+      updateBarKeys();
+      barsSelect.onchange = () => { updateBarKeys(); refreshSettings(); };
+    }
 
     function renderPreview() {
       chart?.destroy();
@@ -5901,10 +5924,10 @@
           tableExtremes(cols, rows, spec), indices);
       } else {
         const display = { key_order: order, palette_slots: Object.fromEntries(pins) };
-        const config = chartConfig(kind, { ...spec, display }, cols, rows, tile.db, tile.view);
+        const config = chartConfig(kind, { ...spec, bars: barsSelect?.value || spec.bars, y_range: yRangeSelect?.value || spec.y_range, display }, cols, rows, tile.db, tile.view);
         keyColors = config.settingsColors;
         automaticColors = pins.size
-          ? chartConfig(kind, { ...spec, trend: false, display: { key_order: order } }, cols, rows, tile.db, tile.view).settingsColors
+          ? chartConfig(kind, { ...spec, bars: barsSelect?.value || spec.bars, trend: false, display: { key_order: order } }, cols, rows, tile.db, tile.view).settingsColors
           : keyColors;
         if (rows.length) {
           const canvas = document.createElement("canvas");
@@ -6044,6 +6067,9 @@
     reset.onclick = () => {
       resetPending = true;
       restore({});
+      if (barsSelect) barsSelect.value = spec.bars || "gradient";
+      if (yRangeSelect) yRangeSelect.value = spec.y_range || "zero";
+      updateBarKeys();
       refreshSettings();
     };
     const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -6052,6 +6078,8 @@
       if (save.disabled) return;
       const base = resetPending ? {} : starting;
       const patch = {};
+      if (barsSelect && barsSelect.value !== (base.bars || spec.bars || "gradient")) patch.bars = barsSelect.value;
+      if (yRangeSelect && yRangeSelect.value !== (base.y_range || spec.y_range || "zero")) patch.y_range = yRangeSelect.value;
       if (!fixedOrder && !same(order, orderDisplayItems(sourceKeys, base[orderField]))) {
         patch[orderField] = [...order, ...(base[orderField] || []).filter((key) => !keySet.has(key))];
       }
@@ -6085,6 +6113,8 @@
     };
     dialog.addEventListener("cancel", (event) => { if (cancel.disabled) event.preventDefault(); });
     save.disabled = reset.disabled = false;
+    if (barsSelect) barsSelect.disabled = false;
+    if (yRangeSelect) yRangeSelect.disabled = false;
     refreshSettings();
   }
   function renderTileTable(name) {
@@ -10118,6 +10148,8 @@
     return Number.isInteger(slot) && slot >= 1 && slot <= DISPLAY_PALETTE_SLOTS ? displayPaletteColor(slot) : null;
   }
   function chartConfig(kind, spec, cols, rows, db, table) {
+    if (spec.display?.bars || spec.display?.y_range) spec = { ...spec,
+      bars: spec.display.bars || spec.bars, y_range: spec.display.y_range || spec.y_range };
     const xi = Math.max(0, cols.indexOf(spec.x || cols[0]));
     const display = spec.display;
     const solidBars = kind === "bar" && spec.bars === "solid" && (spec.y?.length || 1) === 1;
@@ -10154,8 +10186,10 @@
     };
     const anno = annoSpec(spec, timeX ? toX : null);
     const applyYRange = (o, values) => {
-      if (spec.y_range !== "tight" || !o.scales?.y) return o;
-      const finite = [...values, ...(anno?.hlines || []).map((h) => h.value)].filter((v) => isFinite(v));
+      if (!o.scales?.y) return o;
+      if (spec.y_range === "zero") o.scales.y.beginAtZero = true;
+      if (spec.y_range !== "tight") return o;
+      const finite = [...values, ...(anno?.hlines || []).map((h) => h.value)].filter((v) => Number.isFinite(v));
       if (!finite.length) return o;
       const lo = Math.min(...finite), hi = Math.max(...finite);
       const span = Math.max(hi - lo, Math.max(Math.abs(lo), Math.abs(hi), 1) * 0.04);
