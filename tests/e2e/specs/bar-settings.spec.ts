@@ -40,3 +40,49 @@ test('bar fill and fitted y range preview, persist, and reset', async ({ page, e
   await settings.getByRole('button', { name: 'Save' }).click();
   await expect.poll(() => yMin(panel.locator('canvas'))).toBe(0);
 });
+
+test('bar values preview, render inside the top edge, and persist', async ({ page, e2eState }) => {
+  execFileSync(BINARY, ['--port', String(e2eState.port), 'session', 'tile', SESSION_ID,
+    '--name', 'by-cat', '--db', join(e2eState.tmpDir, 'widgets.duckdb'),
+    '--sql', "SELECT * FROM (VALUES ('A', 100), ('B', 50), ('C', NULL)) t(category, n)",
+    '--chart', 'bar', '--x', 'category', '--y', 'n', '--bars', 'solid'], {
+    encoding: 'utf8', env: { ...process.env, XDG_DATA_HOME: join(e2eState.tmpDir, 'data'),
+      XDG_STATE_HOME: join(e2eState.tmpDir, 'state') },
+  });
+  execFileSync(BINARY, ['--port', String(e2eState.port), 'format', join(e2eState.tmpDir, 'widgets.duckdb'),
+    'n', '--prefix', '$', '--decimals', '2'], { encoding: 'utf8', env: { ...process.env,
+    XDG_DATA_HOME: join(e2eState.tmpDir, 'data'), XDG_STATE_HOME: join(e2eState.tmpDir, 'state') } });
+  await page.goto(`/session/${SESSION_ID}/`);
+  const panel = page.locator('[data-tile="by-cat"]');
+  await panel.getByRole('button', { name: 'Tile settings' }).click();
+  const settings = page.getByRole('dialog', { name: 'Tile settings' });
+  const toggle = settings.getByLabel('Show values on bars');
+  await expect(toggle).not.toBeChecked();
+  await toggle.check();
+  const labels = await settings.locator('canvas').evaluate((canvas) => {
+    const chart = (window as any).Chart.getChart(canvas);
+    const ctx = chart.ctx;
+    const original = ctx.fillText;
+    const drawn: { text: string; x: number; y: number; color: string }[] = [];
+    ctx.fillText = function(text: string, x: number, y: number) {
+      drawn.push({ text, x, y, color: String(this.fillStyle) });
+      return original.apply(this, arguments as any);
+    };
+    chart.update('none');
+    ctx.fillText = original;
+    return { drawn, top: chart.getDatasetMeta(0).data[0].y,
+      lowerTop: chart.getDatasetMeta(0).data[1].y };
+  });
+  const high = labels.drawn.filter((label) => label.text === '$100.00').at(-1);
+  const low = labels.drawn.filter((label) => label.text === '$50.00').at(-1);
+  expect(high?.y).toBeGreaterThan(labels.top);
+  expect(high?.color).toBe('#111111');
+  expect(low?.y).toBeLessThan(labels.lowerTop);
+  await settings.getByRole('button', { name: 'Save' }).click();
+  await page.reload();
+  await panel.getByRole('button', { name: 'Tile settings' }).click();
+  await expect(toggle).toBeChecked();
+  await settings.getByRole('button', { name: 'Reset to defaults' }).click();
+  await expect(toggle).not.toBeChecked();
+  await settings.getByRole('button', { name: 'Save' }).click();
+});

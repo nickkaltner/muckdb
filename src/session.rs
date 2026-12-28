@@ -42,6 +42,8 @@ pub struct TileDisplay {
     pub bars: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub y_range: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bar_values: Option<bool>,
 }
 
 impl TileDisplay {
@@ -69,6 +71,7 @@ impl TileDisplay {
                     | "palette_slots"
                     | "bars"
                     | "y_range"
+                    | "bar_values"
             ) {
                 bail!("unknown tile setting '{key}'");
             }
@@ -112,6 +115,9 @@ impl TileDisplay {
             && (kind != "bar" || !matches!(range.as_str(), "zero" | "tight"))
         {
             bail!("y_range must be zero or tight on a bar chart");
+        }
+        if display.bar_values.is_some() && kind != "bar" {
+            bail!("bar_values is only supported on bar charts");
         }
         if display
             .palette_slots

@@ -422,6 +422,9 @@
   .tile-settings h2 { margin: 0 0 4px; font-size: 17px; }
   .tile-settings .settings-title { color: var(--muted); margin: 0 0 14px; overflow-wrap: anywhere; }
   .settings-help { color: var(--muted); margin: 0 0 8px; font-size: 13px; }
+  .settings-options { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin: 0 0 8px; }
+  .settings-options label { display: inline-flex; align-items: center; gap: 7px; }
+  .settings-options input[type="checkbox"] { margin: 0; accent-color: var(--primary); }
   .settings-list-frame { position: relative; }
   .settings-list { display: grid; gap: 4px; max-height: 240px; overflow: auto; padding: 4px 8px; margin: 0; list-style: none; }
   .settings-row { display: flex; align-items: center; gap: 6px; padding: 4px 6px; border: 1px solid var(--line); border-radius: 4px; }
@@ -5831,8 +5834,11 @@
       <h2 id="tile-settings-heading">Tile settings</h2>
       <p class="settings-title">${esc(tile.title || name)}</p>
       <p class="settings-help" id="tile-settings-help"></p>
+      <div class="settings-options">
       ${kind === "bar" ? `<label>Bar fill <select data-settings-bars disabled><option value="gradient">Gradient</option><option value="solid">Solid categorical</option></select></label>` : ""}
       ${hasYRange ? `<label>Y-axis range <select data-settings-y-range disabled><option value="zero">Include zero</option><option value="tight">Fit to data</option></select></label>` : ""}
+      ${kind === "bar" ? `<label><input type="checkbox" data-settings-bar-values disabled> Show values on bars</label>` : ""}
+      </div>
       <div class="settings-list-frame">
         <ul class="settings-list" aria-describedby="tile-settings-help" aria-label="${table ? "Columns" : "Chart keys"}"></ul>
         <div class="settings-insertion" aria-hidden="true" hidden></div>
@@ -5891,6 +5897,11 @@
       pins = new Map(Object.entries(display.palette_slots || {}));
     }
     restore(starting);
+    const barValues = dialog.querySelector("[data-settings-bar-values]");
+    if (barValues) {
+      barValues.checked = starting.bar_values === true;
+      barValues.onchange = () => renderPreview();
+    }
     const yRangeSelect = dialog.querySelector("[data-settings-y-range]");
     if (yRangeSelect) {
       yRangeSelect.value = starting.y_range || spec.y_range || "zero";
@@ -5923,7 +5934,7 @@
         else preview.innerHTML = miniTable(cols, rows.slice(0, 4), tile.db, tile.view, false, 4, false,
           tableExtremes(cols, rows, spec), indices);
       } else {
-        const display = { key_order: order, palette_slots: Object.fromEntries(pins) };
+        const display = { key_order: order, palette_slots: Object.fromEntries(pins), bar_values: !!barValues?.checked };
         const config = chartConfig(kind, { ...spec, bars: barsSelect?.value || spec.bars, y_range: yRangeSelect?.value || spec.y_range, display }, cols, rows, tile.db, tile.view);
         keyColors = config.settingsColors;
         automaticColors = pins.size
@@ -6069,6 +6080,7 @@
       restore({});
       if (barsSelect) barsSelect.value = spec.bars || "gradient";
       if (yRangeSelect) yRangeSelect.value = spec.y_range || "zero";
+      if (barValues) barValues.checked = false;
       updateBarKeys();
       refreshSettings();
     };
@@ -6078,6 +6090,7 @@
       if (save.disabled) return;
       const base = resetPending ? {} : starting;
       const patch = {};
+      if (barValues && barValues.checked !== (base.bar_values === true)) patch.bar_values = barValues.checked;
       if (barsSelect && barsSelect.value !== (base.bars || spec.bars || "gradient")) patch.bars = barsSelect.value;
       if (yRangeSelect && yRangeSelect.value !== (base.y_range || spec.y_range || "zero")) patch.y_range = yRangeSelect.value;
       if (!fixedOrder && !same(order, orderDisplayItems(sourceKeys, base[orderField]))) {
@@ -6113,6 +6126,7 @@
     };
     dialog.addEventListener("cancel", (event) => { if (cancel.disabled) event.preventDefault(); });
     save.disabled = reset.disabled = false;
+    if (barValues) barValues.disabled = false;
     if (barsSelect) barsSelect.disabled = false;
     if (yRangeSelect) yRangeSelect.disabled = false;
     refreshSettings();
@@ -9634,6 +9648,54 @@
       if (control) control.slot.removeEventListener("click", control.onClick, true);
     },
   };
+  // Labels normally sit outside the value end; near an edge they move into
+  // the painted bar and choose black or white against the actual fill colour.
+  const muckBarValues = {
+    id: "muckBarValues",
+    afterDatasetsDraw(chart, _args, opts) {
+      if (!opts?.enabled || !chart.chartArea) return;
+      const { ctx, chartArea: area } = chart;
+      ctx.save();
+      ctx.font = "600 11px " + (getComputedStyle(document.body).fontFamily || "sans-serif");
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      const height = 12, gap = 5, placed = [];
+      for (const meta of chart.getSortedVisibleDatasetMetas()) {
+        if (meta.type !== "bar" || chart.$muckFadedDatasets?.[meta.index]) continue;
+        const dataset = chart.data.datasets[meta.index];
+        meta.data.forEach((bar, i) => {
+          const raw = dataset.data[i];
+          const value = raw && typeof raw === "object" ? raw.y : raw;
+          if (value == null || !Number.isFinite(value) || bar.skip) return;
+          const { x, y, base, width } = bar.getProps(["x", "y", "base", "width"]);
+          if (![x, y, base, width].every(Number.isFinite) || y < area.top - 1 || y > area.bottom + 1) return;
+          const text = String(fmtColNum(opts.db, dataset._muckYColumn, opts.table, value));
+          const textWidth = ctx.measureText(text).width;
+          const positive = y <= base;
+          let labelY = y + (positive ? -1 : 1) * (gap + height / 2);
+          let inside = labelY - height / 2 < area.top || labelY + height / 2 > area.bottom;
+          if (inside && Math.abs(base - y) < height + gap * 2) return;
+          if (inside) labelY = y + (positive ? 1 : -1) * (gap + height / 2);
+          const left = x - textWidth / 2, right = x + textWidth / 2;
+          if (left < area.left || right > area.right || placed.some((r) =>
+            left < r.right + 3 && right > r.left - 3 && labelY - height / 2 < r.bottom && labelY + height / 2 > r.top)) return;
+          let color = cssVar("--fg") || "#e8eaec";
+          if (inside) {
+            const ratio = chart.currentDevicePixelRatio || 1;
+            const sampleY = y + (positive ? 1 : -1) * Math.min(Math.abs(base - y) / 2, gap + height / 2);
+            const pixel = ctx.getImageData(Math.floor(x * ratio), Math.floor(sampleY * ratio), 1, 1).data;
+            const linear = (v) => { v /= 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
+            const luminance = 0.2126 * linear(pixel[0]) + 0.7152 * linear(pixel[1]) + 0.0722 * linear(pixel[2]);
+            color = luminance > 0.179 ? "#111111" : "#ffffff";
+          }
+          ctx.fillStyle = color;
+          ctx.fillText(text, x, labelY);
+          placed.push({ left, right, top: labelY - height / 2, bottom: labelY + height / 2 });
+        });
+      }
+      ctx.restore();
+    },
+  };
   // Draw confidence bands ourselves instead of relying on Chart.js's filler:
   // this keeps a band continuous between its lower/upper series while still
   // respecting NULL gaps at either edge.
@@ -10407,6 +10469,7 @@
       // misleading category-wide corridor and keeps tooltips from sticking.
       o.interaction = { mode: "muckBarNearest", intersect: true, stacked };
       o.plugins.muckBarHits = { enabled: true };
+      if (kind === "bar" && display?.bar_values) o.plugins.muckBarValues = { enabled: true, db, table };
       o.plugins.tooltip.position = "muckBarTop";
       o.plugins.muckBarTooltip = { enabled: true };
       if (!timeX) o.plugins.muckBarLabelTicks = { enabled: true };
@@ -11598,6 +11661,7 @@
     try { Chart.register(muckTimeTickTooltip); } catch (_) {}
     try { Chart.register(muckBarLabelTicks); } catch (_) {}
     try { Chart.register(muckBarHits); } catch (_) {}
+    try { Chart.register(muckBarValues); } catch (_) {}
     Chart.Tooltip.positioners.muckBarTop = muckBarTop;
     Chart.register(muckBarTooltip);
     try { Chart.register(trendReveal); } catch (_) {}
