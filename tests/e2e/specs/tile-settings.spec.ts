@@ -40,7 +40,7 @@ test('previews, saves, and resets table column settings', async ({ page }) => {
   await expect(marker).toBeHidden();
   const columnName = settings.locator('.column-visibility-name').filter({ hasText: /^id$/ });
   await columnName.evaluate((el) => el.addEventListener('transitionrun', (event) => {
-    if (event.propertyName === 'transform' && event.pseudoElement === '::after') {
+    if (event instanceof TransitionEvent && event.propertyName === 'transform' && event.pseudoElement === '::after') {
       el.setAttribute('data-strike-animated', '');
     }
   }));
