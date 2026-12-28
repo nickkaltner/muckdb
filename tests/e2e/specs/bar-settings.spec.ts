@@ -18,8 +18,10 @@ test('bar fill and fitted y range preview, persist, and reset', async ({ page, e
   const settings = page.getByRole('dialog', { name: 'Tile settings' });
   const range = settings.getByLabel('Y-axis range');
   const fill = settings.getByLabel('Bar fill');
-  const yMin = (canvas: import('@playwright/test').Locator) => canvas.evaluate((element) =>
-    (window as any).Chart.getChart(element).scales.y.min as number);
+  const yMin = (canvas: import('@playwright/test').Locator) => canvas.evaluate((element) => {
+    const chart = (window as any).Chart.getChart(element);
+    return chart?.scales?.y?.min ?? null;
+  });
   await panel.getByRole('button', { name: 'Tile settings' }).click();
   await expect(range).toHaveValue('zero');
   await range.selectOption('tight');
