@@ -34,6 +34,10 @@ pub struct TileDisplay {
     pub column_order: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub hidden_columns: Vec<String>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub highlight_max: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub highlight_max_columns: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub key_order: Vec<String>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
@@ -67,6 +71,8 @@ impl TileDisplay {
                 key.as_str(),
                 "column_order"
                     | "hidden_columns"
+                    | "highlight_max"
+                    | "highlight_max_columns"
                     | "key_order"
                     | "palette_slots"
                     | "bars"
@@ -102,7 +108,10 @@ impl TileDisplay {
             bail!("table settings support column_order and hidden_columns");
         }
         if kind != "table"
-            && (!display.column_order.is_empty() || !display.hidden_columns.is_empty())
+            && (!display.column_order.is_empty()
+                || !display.hidden_columns.is_empty()
+                || display.highlight_max
+                || !display.highlight_max_columns.is_empty())
         {
             bail!("chart settings support key_order and palette_slots");
         }
@@ -129,6 +138,7 @@ impl TileDisplay {
         for order in [
             &display.column_order,
             &display.hidden_columns,
+            &display.highlight_max_columns,
             &display.key_order,
         ] {
             let unique = order.iter().collect::<std::collections::HashSet<_>>();

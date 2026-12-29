@@ -5,6 +5,43 @@ import { BINARY, SESSION_ID } from '../constants';
 
 test.use({ sessionTiles: ['all', 'stack'] });
 
+test('shows draggable table scrollbars only when needed in tiles and previews', async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 900 });
+  await page.goto(`/session/${SESSION_ID}/`);
+  const panel = page.locator('[data-tile="all"]');
+  const frame = panel.locator('.table-scroll-frame');
+  const viewport = frame.locator('.preview-wrap');
+  const horizontal = frame.locator('.table-scrollbar.horizontal');
+  const vertical = frame.locator('.table-scrollbar.vertical');
+  await expect(horizontal).toBeVisible();
+  await expect(vertical).toBeHidden();
+  await panel.getByRole('button', { name: 'Resize rows' }).click();
+  await expect(vertical).toBeVisible();
+  const dragTrack = async (track: typeof horizontal, axis: 'x' | 'y') => {
+    const thumb = (await track.locator('.table-scrollbar-thumb').boundingBox())!;
+    const bounds = (await track.boundingBox())!;
+    const x = thumb.x + thumb.width / 2, y = thumb.y + thumb.height / 2;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(axis === 'x' ? bounds.x + bounds.width - 2 : x, axis === 'y' ? bounds.y + bounds.height - 2 : y, { steps: 5 });
+    await page.mouse.up();
+  };
+  await dragTrack(horizontal, 'x');
+  await expect.poll(() => viewport.evaluate((el) => el.scrollLeft)).toBeGreaterThan(0);
+  await dragTrack(vertical, 'y');
+  await expect.poll(() => viewport.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+
+  await panel.getByRole('button', { name: 'Tile settings' }).click();
+  const settings = page.getByRole('dialog', { name: 'Tile settings' });
+  const preview = settings.locator('.settings-preview .table-scroll-frame');
+  await expect(preview.locator('.table-scrollbar.horizontal')).toBeVisible();
+  await expect(preview.locator('.table-scrollbar.vertical')).toBeVisible();
+  await dragTrack(preview.locator('.table-scrollbar.horizontal'), 'x');
+  await expect.poll(() => preview.locator('.preview-wrap').evaluate((el) => el.scrollLeft)).toBeGreaterThan(0);
+  await dragTrack(preview.locator('.table-scrollbar.vertical'), 'y');
+  await expect.poll(() => preview.locator('.preview-wrap').evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+});
+
 test('previews, saves, and resets table column settings', async ({ page }) => {
   await page.goto(`/session/${SESSION_ID}/`);
   const panel = page.locator('[data-tile="all"]');
@@ -30,9 +67,14 @@ test('previews, saves, and resets table column settings', async ({ page }) => {
   await page.mouse.move(targetBox.x + targetBox.width / 2, targetBox.y + 3, { steps: 10 });
   const marker = settings.locator('.settings-insertion');
   const list = settings.locator('.settings-list');
+  const scrollbar = settings.locator('.settings-scrollbar');
+  await expect(scrollbar).toBeVisible();
+  const thumb = scrollbar.locator('.settings-scrollbar-thumb');
+  const thumbStart = (await thumb.boundingBox())!.y;
   await expect(marker).toBeVisible();
   const beforeScroll = (await marker.boundingBox())!.y;
   await list.evaluate((el) => { el.scrollTop = 6; });
+  await expect.poll(async () => (await thumb.boundingBox())?.y ?? 0).toBeGreaterThan(thumbStart);
   await expect.poll(async () => (await marker.boundingBox())?.y ?? Infinity).toBeLessThan(beforeScroll);
   expect((await marker.boundingBox())!.y).toBeGreaterThan((await list.boundingBox())!.y);
   await list.evaluate((el) => { el.scrollTop = 0; });

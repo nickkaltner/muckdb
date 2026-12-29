@@ -417,7 +417,7 @@
   .db-body.full .facet-panel { display: none; }
   .facet-panel { border-right: 1px solid var(--line); overflow: auto; padding: 12px 12px 24px; }
   .results { overflow-y: auto; overflow-x: hidden; padding: 14px 18px 10px; }
-  .tile-settings { width: min(720px, calc(100vw - 32px)); max-height: min(780px, calc(100vh - 32px)); box-sizing: border-box; background: var(--surface); color: var(--fg); border: 1px solid var(--line); border-radius: 10px; padding: 18px; }
+  .tile-settings { width: min(720px, calc(100vw - 32px)); max-height: min(780px, calc(100vh - 32px)); box-sizing: border-box; background: var(--grad-panel), var(--surface); color: var(--fg); border: 1px solid var(--line); border-radius: 10px; padding: 18px; font: 13px/1.5 var(--mono); box-shadow: var(--hi); }
   .tile-settings::backdrop { background: rgb(0 0 0 / 55%); }
   .tile-settings h2 { margin: 0 0 4px; font-size: 17px; }
   .tile-settings .settings-title { color: var(--muted); margin: 0 0 14px; overflow-wrap: anywhere; }
@@ -426,20 +426,25 @@
   .settings-options label { display: inline-flex; align-items: center; gap: 7px; }
   .settings-options input[type="checkbox"] { margin: 0; accent-color: var(--primary); }
   .settings-list-frame { position: relative; }
-  .settings-list { display: grid; gap: 4px; max-height: 240px; overflow: auto; padding: 4px 8px; margin: 0; list-style: none; }
+  .settings-list { display: grid; gap: 4px; max-height: 240px; overflow-y: auto; overflow-x: hidden; scrollbar-width: none; padding: 4px 20px 4px 8px; margin: 0; list-style: none; }
+  .settings-list::-webkit-scrollbar { display: none; }
+  .settings-scrollbar { position: absolute; right: 3px; top: 4px; bottom: 4px; width: 10px; border-radius: 6px; background: var(--raised); touch-action: none; cursor: pointer; }
+  .settings-scrollbar[hidden] { display: none; }
+  .settings-scrollbar-thumb { position: absolute; left: 2px; right: 2px; border-radius: 6px; background: var(--muted); }
   .settings-row { display: flex; align-items: center; gap: 6px; padding: 4px 6px; border: 1px solid var(--line); border-radius: 4px; }
   .settings-row[data-dragging] .settings-key { opacity: .55; }
   .settings-insertion { position: absolute; z-index: 2; pointer-events: none; left: 7px; right: 17px; height: 4px; border-radius: 4px; background: var(--primary); box-shadow: 0 0 0 1px var(--bg); }
   .settings-insertion::before { content: ""; position: absolute; left: -2px; top: -2px; width: 8px; height: 8px; border-radius: 50%; background: inherit; }
   .settings-palette-trigger { min-width: 110px; text-align: left; }
   .settings-palette-trigger::after { content: "▾"; float: right; margin-left: 8px; color: var(--muted); }
+  .tile-settings button.settings-max[aria-pressed="true"] { color: var(--primary); border-color: var(--primary-dim); }
   .settings-key .column-visibility-name { display: inline-block; max-width: 100%; vertical-align: middle; }
   .settings-row label, .settings-key { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-  .tile-settings .settings-grip { color: var(--muted); cursor: grab; background: transparent; border-color: transparent; padding: 2px 4px; }
-  .tile-settings button, .tile-settings select { color: var(--fg); background: var(--raised); border: 1px solid var(--line); border-radius: 4px; padding: 4px 7px; }
+  .tile-settings button:not(.eye), .tile-settings select { font: inherit; font-size: 11px; background: var(--surface); color: var(--muted); border: 1px solid var(--line); border-radius: 4px; padding: 3px 9px; cursor: pointer; }
+  .tile-settings button.settings-grip { color: var(--muted); cursor: grab; background: transparent; border-color: transparent; padding: 2px 4px; }
   .tile-settings button:disabled { opacity: .5; }
-  .tile-settings button[type="submit"] { color: var(--on-accent); background: var(--primary); }
-  .tile-settings button:not(:disabled):hover, .tile-settings select:hover { background: var(--line); border-color: var(--highlight); color: var(--fg); }
+  .tile-settings button[type="submit"] { color: var(--on-accent); background: var(--primary); border-color: var(--primary); font-weight: 700; }
+  .tile-settings button:not(.eye):not(:disabled):hover, .tile-settings select:hover { border-color: var(--primary-dim); color: var(--primary); }
   .tile-settings button[type="submit"]:not(:disabled):hover { background: var(--highlight); color: var(--on-accent); }
   .tile-settings button:focus-visible, .tile-settings select:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
   .settings-swatch { flex: 0 0 12px; height: 12px; border: 1px solid var(--line); border-radius: 50%; }
@@ -536,6 +541,21 @@
   .preview-wrap { border: 1px solid var(--line); border-radius: 5px; overflow: auto; }
   /* Session table tiles render full height by default; the contract toggle caps them. */
   .preview-wrap.shrunk { max-height: 240px; overflow-y: auto; }
+  .settings-preview .preview-wrap { max-height: 140px; }
+  .table-scroll-frame { position: relative; min-width: 0; }
+  .table-scroll-frame.has-y { padding-right: 13px; }
+  .table-scroll-frame.has-x { padding-bottom: 13px; }
+  .table-scroll-frame .preview-wrap { scrollbar-width: none; }
+  .table-scroll-frame .preview-wrap::-webkit-scrollbar { display: none; }
+  .table-scrollbar { position: absolute; border-radius: 6px; background: var(--raised); touch-action: none; cursor: pointer; }
+  .table-scrollbar[hidden] { display: none; }
+  .table-scrollbar.vertical { top: 2px; right: 1px; bottom: 2px; width: 10px; }
+  .table-scrollbar.horizontal { left: 2px; right: 2px; bottom: 1px; height: 10px; }
+  .table-scroll-frame.has-x .table-scrollbar.vertical { bottom: 15px; }
+  .table-scroll-frame.has-y .table-scrollbar.horizontal { right: 15px; }
+  .table-scrollbar-thumb { position: absolute; border-radius: 6px; background: var(--muted); }
+  .table-scrollbar.vertical .table-scrollbar-thumb { left: 2px; right: 2px; }
+  .table-scrollbar.horizontal .table-scrollbar-thumb { top: 2px; bottom: 2px; }
   table.preview { border-collapse: collapse; width: 100%; font-size: 12px; }
   table.preview th, table.preview td { text-align: left; padding: 6px 12px; border-bottom: 1px solid var(--line-soft); white-space: nowrap; }
   table.preview thead th { position: sticky; top: 0; background: var(--raised); color: var(--primary); border-bottom: 1px solid var(--primary-dim); letter-spacing: 0.03em; }
@@ -4122,7 +4142,7 @@
         layer.classList.add("mapzoom");
         layer.querySelector(".zoom-actions").insertAdjacentHTML("afterbegin", mapModeToggle());
       }
-      if (kind === "table" || !rows.length) { slot.innerHTML = miniTable(cols, rows, t.db, t.view || null, false, 100); return; }
+      if (kind === "table" || !rows.length) { slot.innerHTML = miniTable(cols, rows, t.db, t.view || null, false, 100, false, tableExtremes(cols, rows, t.chart || {}), tableDisplayIndices(cols, t.chart?.display)); hydrateTableScrollbars(slot); return; }
       if (kind === "heatmap") { slot.innerHTML = heatmapHtml(cols, rows, t.chart || {}, t.db, t.view || null); return; }
       if (kind === "box") { slot.innerHTML = boxTileHtml(cols, rows, t.chart || {}, t.db, t.view || null); return; }
       if (kind === "probability") { slot.innerHTML = probabilityTileHtml(cols, rows, t.chart || {}, t.db, t.view || null); return; }
@@ -5792,7 +5812,10 @@
   let tileData = {};
   function tableExtremes(cols, rows, chart) {
     const extreme = new Map();
-    for (const [mode, columns] of [["max", chart.accent_max || []], ["min", chart.accent_min || []]]) {
+    const numericColumns = cols.filter((_, index) => rows.some((row) => typeof row[index] === "number" && Number.isFinite(row[index])));
+    const selected = chart.display?.highlight_max ? numericColumns : (chart.display?.highlight_max_columns || []).filter((column) => numericColumns.includes(column));
+    const maxColumns = [...new Set([...(chart.accent_max || []), ...selected])];
+    for (const [mode, columns] of [["max", maxColumns], ["min", chart.accent_min || []]]) {
       for (const column of columns) {
         const index = cols.indexOf(column);
         if (index < 0) continue;
@@ -5843,7 +5866,8 @@
       ${kind === "bar" ? `<label><input type="checkbox" data-settings-bar-values disabled> Show values on bars</label>` : ""}
       </div>
       <div class="settings-list-frame">
-        <ul class="settings-list" aria-describedby="tile-settings-help" aria-label="${table ? "Columns" : "Chart keys"}"></ul>
+        <ul class="settings-list" tabindex="0" aria-describedby="tile-settings-help" aria-label="${table ? "Columns" : "Chart keys"}"></ul>
+        <div class="settings-scrollbar" hidden aria-hidden="true"><div class="settings-scrollbar-thumb"></div></div>
         <div class="settings-insertion" aria-hidden="true" hidden></div>
       </div>
       <div class="settings-preview" aria-label="Preview">Loading preview…</div>
@@ -5855,12 +5879,41 @@
     const list = dialog.querySelector(".settings-list");
     const preview = dialog.querySelector(".settings-preview");
     const insertion = dialog.querySelector(".settings-insertion");
+    const scrollbar = dialog.querySelector(".settings-scrollbar");
+    const thumb = scrollbar.firstElementChild;
+    function updateSettingsScrollbar() {
+      const range = list.scrollHeight - list.clientHeight;
+      scrollbar.hidden = range <= 0;
+      if (range <= 0) return;
+      const height = Math.max(18, scrollbar.clientHeight * list.clientHeight / list.scrollHeight);
+      thumb.style.height = height + "px";
+      thumb.style.top = (scrollbar.clientHeight - height) * list.scrollTop / range + "px";
+    }
+    list.addEventListener("scroll", updateSettingsScrollbar, { passive: true });
+    scrollbar.addEventListener("pointerdown", (event) => {
+      event.preventDefault();
+      scrollbar.setPointerCapture(event.pointerId);
+      const offset = event.target === thumb ? event.clientY - thumb.getBoundingClientRect().top : thumb.getBoundingClientRect().height / 2;
+      const move = (e) => {
+        const rect = scrollbar.getBoundingClientRect();
+        const travel = rect.height - thumb.getBoundingClientRect().height;
+        if (travel > 0) list.scrollTop = (e.clientY - rect.top - offset) / travel * (list.scrollHeight - list.clientHeight);
+      };
+      move(event);
+      const finish = () => { scrollbar.removeEventListener("pointermove", move); scrollbar.removeEventListener("pointerup", finish); scrollbar.removeEventListener("pointercancel", finish); };
+      scrollbar.addEventListener("pointermove", move);
+      scrollbar.addEventListener("pointerup", finish);
+      scrollbar.addEventListener("pointercancel", finish);
+    });
+    const scrollbarObserver = new ResizeObserver(updateSettingsScrollbar);
+    scrollbarObserver.observe(list);
     const error = dialog.querySelector(".settings-error");
     const save = dialog.querySelector('[type="submit"]');
     const reset = dialog.querySelector("[data-reset]");
     const cancel = dialog.querySelector("[data-cancel]");
     let chart;
     dialog.addEventListener("close", () => {
+      scrollbarObserver.disconnect();
       chart?.destroy();
       if (dialog.contains(currentPicker)) closePicker();
       dialog.remove();
@@ -5886,17 +5939,18 @@
       return;
     }
     const help = dialog.querySelector(".settings-help");
-    const controls = table ? "Click the eye to show or hide a column." : "Choose a palette slot to pin a key’s colour. Automatic follows the chart’s palette order.";
+    const controls = table ? "Click the eye to show or hide a column. Use max to highlight its highest numeric value." : "Choose a palette slot to pin a key’s colour. Automatic follows the chart’s palette order.";
     help.textContent = fixedOrder ? controls : `${controls} Drag the grip to reorder. With a keyboard, press Tab until the grip is outlined, then press ↑ or ↓.`;
     const starting = spec.display || {};
     const orderField = table ? "column_order" : "key_order";
     const keySet = new Set(sourceKeys);
-    let order, hidden, pins, resetPending = false;
+    let order, hidden, maxima, pins, resetPending = false;
     let keyColors = new Map();
     let automaticColors = new Map();
     function restore(display) {
       order = orderDisplayItems([...sourceKeys], display[orderField]);
       hidden = new Set(display.hidden_columns);
+      maxima = new Set(display.highlight_max ? cols.filter((_, i) => rows.some((row) => typeof row[i] === "number" && Number.isFinite(row[i]))) : display.highlight_max_columns);
       pins = new Map(Object.entries(display.palette_slots || {}));
     }
     restore(starting);
@@ -5931,11 +5985,12 @@
       chart = undefined;
       preview.replaceChildren();
       if (table) {
-        const display = { column_order: order, hidden_columns: [...hidden] };
+        const display = { column_order: order, hidden_columns: [...hidden], highlight_max_columns: [...maxima] };
         const indices = tableDisplayIndices(cols, display);
         if (!indices.length) preview.textContent = "All columns are hidden.";
         else preview.innerHTML = miniTable(cols, rows.slice(0, 4), tile.db, tile.view, false, 4, false,
-          tableExtremes(cols, rows, spec), indices);
+          tableExtremes(cols, rows, { ...spec, display }), indices);
+        hydrateTableScrollbars(preview);
       } else {
         const display = { key_order: order, palette_slots: Object.fromEntries(pins), bar_values: !!barValues?.checked };
         const config = chartConfig(kind, { ...spec, bars: barsSelect?.value || spec.bars, y_range: yRangeSelect?.value || spec.y_range, display }, cols, rows, tile.db, tile.view);
@@ -5961,13 +6016,16 @@
         const grip = fixedOrder ? "" : `<button type="button" class="settings-grip" draggable="true" aria-label="Reorder ${attr(label)}" aria-describedby="tile-settings-help" title="Drag to reorder">⠿</button>`;
         const isHidden = hidden.has(key);
         const eyeLabel = `${isHidden ? "Show" : "Hide"} column ${label}`;
+        const values = table ? rows.map((row) => row[cols.indexOf(key)]).filter((value) => value != null) : [];
+        const numeric = !values.length || values.some((value) => typeof value === "number" && Number.isFinite(value));
         const control = table
-          ? `<span class="settings-key"><span class="column-visibility-name" title="${attr(label)}">${esc(label)}</span></span><button type="button" class="eye${isHidden ? " off" : ""}" data-settings-eye aria-label="${attr(eyeLabel)}" title="${attr(eyeLabel)}">${isHidden ? EYE_OFF : EYE_ON}</button>`
+          ? `<span class="settings-key"><span class="column-visibility-name" title="${attr(label)}">${esc(label)}</span></span><button type="button" class="settings-max" data-settings-max aria-label="Highlight maximum in ${attr(label)}" aria-pressed="${maxima.has(key)}" title="${numeric ? "Highlight the highest numeric value" : "Available for numeric columns"}"${!numeric && !maxima.has(key) ? " disabled" : ""}>max</button><button type="button" class="eye${isHidden ? " off" : ""}" data-settings-eye aria-label="${attr(eyeLabel)}" title="${attr(eyeLabel)}">${isHidden ? EYE_OFF : EYE_ON}</button>`
           : `<span class="settings-swatch" aria-hidden="true" style="background:${attr(keyColors.get(key) || "transparent")}"></span>
             <span class="settings-key">${esc(label)}</span>
             <button type="button" class="settings-palette-trigger" data-settings-palette aria-haspopup="dialog" aria-label="Palette slot for ${attr(label)}">${slot ? `Slot ${slot}` : "Automatic"}</button>`;
         return `<li class="settings-row${isHidden ? " col-hidden" : ""}" data-index="${index}">${grip}${control}</li>`;
       }).join("");
+      updateSettingsScrollbar();
       if (focusControl) list.children[focusIndex]?.querySelector(focusControl)?.focus();
     }
     function refreshSettings(focusIndex, focusControl) {
@@ -5988,10 +6046,16 @@
       moveKey(index, index + (event.key === "ArrowUp" ? -1 : 1), ".settings-grip");
     });
     list.addEventListener("click", (event) => {
-      const button = event.target.closest("[data-settings-eye], [data-settings-palette]");
+      const button = event.target.closest("[data-settings-eye], [data-settings-max], [data-settings-palette]");
       if (!button) return;
       const index = Number(button.closest("[data-index]").dataset.index);
       const key = order[index], label = key || "(empty)";
+      if (button.hasAttribute("data-settings-max")) {
+        if (maxima.has(key)) maxima.delete(key); else maxima.add(key);
+        button.setAttribute("aria-pressed", String(maxima.has(key)));
+        renderPreview();
+        return;
+      }
       if (button.hasAttribute("data-settings-eye")) {
         const hide = !hidden.has(key);
         if (hide) hidden.add(key);
@@ -6100,6 +6164,8 @@
         patch[orderField] = [...order, ...(base[orderField] || []).filter((key) => !keySet.has(key))];
       }
       if (table) {
+        if (base.highlight_max) patch.highlight_max = false;
+        if (!same([...maxima], base.highlight_max_columns || [])) patch.highlight_max_columns = [...maxima];
         const hiddenColumns = [...hidden];
         if (!same(hiddenColumns, base.hidden_columns || [])) patch.hidden_columns = hiddenColumns;
       } else {
@@ -6147,6 +6213,7 @@
       ? miniTable(d.cols, rows, d.db, d.table, state.tableShrunk[name], TILE_TABLE_ROWS, !!q, tableExtremes(d.cols, rows, d.chart), indices)
       : `<div class="note" style="padding:6px 12px">no rows match “${esc(q)}”.</div>`;
     patchLiveContent(slot, fresh);
+    hydrateTableScrollbars(slot);
     applyTileHeight(name);
   }
   // A heatmap tile: two categorical axes (--x across, first --y down) and a
@@ -9106,6 +9173,69 @@
       + `</span>`;
   }
   const TILE_TABLE_ROWS = 20;
+  // Keep the tracks visible even on platforms that auto-hide native scrollbars.
+  const tableScrollFrames = new Set();
+  let tableScrollCleanup;
+  function hydrateTableScrollbars(root) {
+    root.querySelectorAll(".table-scroll-frame").forEach((frame) => {
+      if (frame.$updateScrollbars) { frame.$updateScrollbars(); return; }
+      const wrap = frame.querySelector(".preview-wrap");
+      const observer = new ResizeObserver(() => update());
+      const abort = new AbortController();
+      const axes = [
+        { name: "vertical", size: "height", pos: "top", client: "clientHeight", scroll: "scrollHeight", offset: "scrollTop", pointer: "clientY", css: "has-y" },
+        { name: "horizontal", size: "width", pos: "left", client: "clientWidth", scroll: "scrollWidth", offset: "scrollLeft", pointer: "clientX", css: "has-x" },
+      ];
+      function update() {
+        for (const axis of axes) {
+          const track = frame.querySelector(`.table-scrollbar.${axis.name}`);
+          const thumb = track.firstElementChild;
+          const range = wrap[axis.scroll] - wrap[axis.client];
+          const visible = range > 1;
+          frame.classList.toggle(axis.css, visible);
+          track.hidden = !visible;
+          if (!visible) continue;
+          const length = track[axis.client];
+          const size = Math.min(length, Math.max(18, length * wrap[axis.client] / wrap[axis.scroll]));
+          thumb.style[axis.size] = size + "px";
+          thumb.style[axis.pos] = (length - size) * wrap[axis.offset] / range + "px";
+        }
+      }
+      for (const axis of axes) {
+        const track = frame.querySelector(`.table-scrollbar.${axis.name}`);
+        const thumb = track.firstElementChild;
+        track.addEventListener("pointerdown", (event) => {
+          event.preventDefault();
+          track.setPointerCapture(event.pointerId);
+          const thumbRect = thumb.getBoundingClientRect();
+          const offset = event.target === thumb ? event[axis.pointer] - thumbRect[axis.pos] : thumbRect[axis.size] / 2;
+          const move = (e) => {
+            const rect = track.getBoundingClientRect();
+            const travel = rect[axis.size] - thumb.getBoundingClientRect()[axis.size];
+            if (travel > 0) wrap[axis.offset] = (e[axis.pointer] - rect[axis.pos] - offset) / travel * (wrap[axis.scroll] - wrap[axis.client]);
+          };
+          const finish = () => { track.removeEventListener("pointermove", move); track.removeEventListener("pointerup", finish); track.removeEventListener("pointercancel", finish); };
+          track.addEventListener("pointermove", move);
+          track.addEventListener("pointerup", finish);
+          track.addEventListener("pointercancel", finish);
+          move(event);
+        }, { signal: abort.signal });
+      }
+      wrap.addEventListener("scroll", update, { passive: true, signal: abort.signal });
+      frame.$updateScrollbars = update;
+      frame.$destroyScrollbars = () => { observer.disconnect(); abort.abort(); tableScrollFrames.delete(frame); };
+      tableScrollFrames.add(frame);
+      observer.observe(wrap);
+      observer.observe(wrap.firstElementChild);
+      update();
+    });
+    if (!tableScrollCleanup) {
+      tableScrollCleanup = new MutationObserver(() => {
+        for (const frame of tableScrollFrames) if (!frame.isConnected) frame.$destroyScrollbars();
+      });
+      tableScrollCleanup.observe(document.body, { childList: true, subtree: true });
+    }
+  }
   function miniTable(cols, rows, db, table, shrunk, limit, filtered, extremes, indices = cols.map((_, i) => i)) {
     const head = indices.map((i) => `<th>${esc(cols[i])}</th>`).join("");
     const shown = rows.slice(0, limit || 100);
@@ -9120,7 +9250,7 @@
     }).join("") + "</tr>").join("");
     const more = rows.length > shown.length
       ? `<div class="note hide-presentation" style="padding:6px 12px">+${rows.length - shown.length} more ${filtered ? "matches — narrow the filter" : "rows — filter, or explore to see them all"}.</div>` : "";
-    return `<div class="preview-wrap${shrunk ? " shrunk" : ""}"><table class="preview"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>${more}`;
+    return `<div class="table-scroll-frame"><div class="preview-wrap${shrunk ? " shrunk" : ""}" tabindex="0" role="region" aria-label="Table"><table class="preview"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div><div class="table-scrollbar vertical" hidden aria-hidden="true"><div class="table-scrollbar-thumb"></div></div><div class="table-scrollbar horizontal" hidden aria-hidden="true"><div class="table-scrollbar-thumb"></div></div></div>${more}`;
   }
   // The active chart palette — set by applyTheme().
   let PAL = THEMES.hearth.chart.slice();

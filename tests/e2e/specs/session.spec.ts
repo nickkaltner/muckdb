@@ -51,6 +51,44 @@ test('table tile accents tied extrema and updates them with the text filter', as
   await expect(row('gamma').locator('td.tile-extreme')).toHaveCount(1);
 });
 
+test('table settings highlight column maxima, preview and reset them', async ({ page, e2eState }) => {
+  const env = { ...process.env, XDG_DATA_HOME: join(e2eState.tmpDir, 'data'), XDG_STATE_HOME: join(e2eState.tmpDir, 'state') };
+  const run = (args: string[]) => execFileSync(BINARY, ['--port', String(e2eState.port), ...args], { env, stdio: 'pipe' });
+  const db = join(e2eState.tmpDir, 'maxima.duckdb');
+  run([db, '-c', "CREATE TABLE scores AS SELECT * FROM (VALUES ('9', 10, 2), ('8', 10, 5), ('7', 3, NULL)) t(name, score, latency)"]);
+  run(['session', 'tile', 'maxima', '--name', 'scores', '--db', db, '--view', 'scores', '--chart', 'table', '--caption', 'Scores.']);
+  await page.goto('/session/maxima/');
+  const tile = page.locator('.panel[data-tile="scores"]');
+  const rows = tile.locator('tbody tr');
+  await tile.getByRole('button', { name: 'Tile settings' }).click();
+  const settings = page.getByRole('dialog', { name: 'Tile settings' });
+  const score = settings.getByRole('button', { name: 'Highlight maximum in score' });
+  const latency = settings.getByRole('button', { name: 'Highlight maximum in latency' });
+  await score.click();
+  await expect(settings.locator('tbody tr').first().locator('td.tile-extreme')).toHaveCount(1);
+  await expect(settings.locator('tbody tr').nth(1).locator('td.tile-extreme')).toHaveCount(1);
+  await expect(rows.locator('td.tile-extreme')).toHaveCount(0);
+  await settings.getByRole('button', { name: 'Save' }).click();
+  await expect(rows.nth(0).locator('td.tile-extreme')).toHaveCount(1);
+  await expect(rows.nth(1).locator('td.tile-extreme')).toHaveCount(1);
+  await expect(rows.nth(2).locator('td.tile-extreme')).toHaveCount(0);
+  await page.reload();
+  await expect(rows.nth(1).locator('td.tile-extreme')).toHaveCount(1);
+  await tile.locator('[data-tfilter]').fill('7');
+  await expect(rows.first().locator('td.tile-extreme')).toHaveCount(1);
+  await tile.locator('[data-tfilter]').fill('');
+  await tile.getByRole('button', { name: 'Tile settings' }).click();
+  await expect(score).toHaveAttribute('aria-pressed', 'true');
+  await expect(latency).toHaveAttribute('aria-pressed', 'false');
+  await latency.click();
+  await settings.getByRole('button', { name: 'Save' }).click();
+  await expect(rows.nth(1).locator('td.tile-extreme')).toHaveCount(2);
+  await tile.getByRole('button', { name: 'Tile settings' }).click();
+  await settings.getByRole('button', { name: 'Reset to defaults' }).click();
+  await settings.getByRole('button', { name: 'Save' }).click();
+  await expect(rows.locator('td.tile-extreme')).toHaveCount(0);
+});
+
 test('linked session UUID is shown beside the picker and copies', async ({ page, context }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   await page.goto(`/session/${SESSION_ID}/`);
