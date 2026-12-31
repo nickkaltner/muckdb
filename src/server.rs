@@ -463,16 +463,28 @@ struct PreviewParams {
     dir: Option<String>,
 }
 
-/// Parse the JSON `filter` query param into facet filters (empty on absence/error).
-fn parse_filters(raw: Option<&str>) -> Vec<introspect::Filter> {
-    raw.and_then(|s| serde_json::from_str(s).ok())
-        .unwrap_or_default()
+/// An omitted filter means all rows. Invalid filters must fail the request.
+fn parse_filters(raw: Option<&str>) -> Result<Vec<introspect::Filter>, serde_json::Error> {
+    raw.map(serde_json::from_str)
+        .transpose()
+        .map(Option::unwrap_or_default)
+}
+
+fn invalid_filter(error: serde_json::Error) -> Response {
+    (
+        StatusCode::BAD_REQUEST,
+        Json(json!({ "error": format!("invalid filter: {error}") })),
+    )
+        .into_response()
 }
 
 async fn api_preview(Query(p): Query<PreviewParams>) -> Response {
     let limit = p.limit.unwrap_or(PREVIEW_LIMIT).min(1000);
     let offset = p.offset.unwrap_or(0);
-    let filters = parse_filters(p.filter.as_deref());
+    let filters = match parse_filters(p.filter.as_deref()) {
+        Ok(filters) => filters,
+        Err(error) => return invalid_filter(error),
+    };
     match introspect::preview(
         &p.db,
         &p.table,
@@ -498,7 +510,10 @@ struct StatsParams {
 }
 
 async fn api_stats(Query(p): Query<StatsParams>) -> Response {
-    let filters = parse_filters(p.filter.as_deref());
+    let filters = match parse_filters(p.filter.as_deref()) {
+        Ok(filters) => filters,
+        Err(error) => return invalid_filter(error),
+    };
     match introspect::stats(&p.db, &p.table, p.q.as_deref(), &filters) {
         Ok(stats) => Json(stats).into_response(),
         Err(e) => error_json(&e),
@@ -508,7 +523,10 @@ async fn api_stats(Query(p): Query<StatsParams>) -> Response {
 /// Pairwise prediction matrix — heavier than stats (one big duckdb script),
 /// so it runs on the blocking pool instead of a tokio worker.
 async fn api_predict(Query(p): Query<StatsParams>) -> Response {
-    let filters = parse_filters(p.filter.as_deref());
+    let filters = match parse_filters(p.filter.as_deref()) {
+        Ok(filters) => filters,
+        Err(error) => return invalid_filter(error),
+    };
     let result = tokio::task::spawn_blocking(move || {
         crate::predict::predict(&p.db, &p.table, p.q.as_deref(), &filters)
     })
@@ -522,7 +540,10 @@ async fn api_predict(Query(p): Query<StatsParams>) -> Response {
 
 /// Column-health metrics for the junk-data tab (same params as /api/stats).
 async fn api_junk(Query(p): Query<StatsParams>) -> Response {
-    let filters = parse_filters(p.filter.as_deref());
+    let filters = match parse_filters(p.filter.as_deref()) {
+        Ok(filters) => filters,
+        Err(error) => return invalid_filter(error),
+    };
     let result = tokio::task::spawn_blocking(move || {
         crate::predict::junk(&p.db, &p.table, p.q.as_deref(), &filters)
     })
@@ -602,7 +623,10 @@ async fn api_editor_schema(Query(p): Query<DbParam>) -> Response {
 }
 
 async fn api_facets(Query(p): Query<FacetsParams>) -> Response {
-    let filters = parse_filters(p.filter.as_deref());
+    let filters = match parse_filters(p.filter.as_deref()) {
+        Ok(filters) => filters,
+        Err(error) => return invalid_filter(error),
+    };
     match introspect::facets(&p.db, &p.table, p.q.as_deref(), &filters) {
         Ok(facets) => Json(json!({ "facets": facets })).into_response(),
         Err(e) => error_json(&e),
@@ -620,7 +644,10 @@ struct FacetValuesParams {
 
 /// Every distinct value of one column, for the facet "show all" modal.
 async fn api_facet_values(Query(p): Query<FacetValuesParams>) -> Response {
-    let filters = parse_filters(p.filter.as_deref());
+    let filters = match parse_filters(p.filter.as_deref()) {
+        Ok(filters) => filters,
+        Err(error) => return invalid_filter(error),
+    };
     match introspect::facet_values(&p.db, &p.table, &p.column, p.q.as_deref(), &filters) {
         Ok(v) => Json(v).into_response(),
         Err(e) => error_json(&e),
@@ -653,7 +680,10 @@ fn safe_filename(name: &str) -> String {
 
 async fn api_export(Query(p): Query<ExportParams>) -> Response {
     let fmt = p.format.as_deref().unwrap_or("csv").to_ascii_lowercase();
-    let filters = parse_filters(p.filter.as_deref());
+    let filters = match parse_filters(p.filter.as_deref()) {
+        Ok(filters) => filters,
+        Err(error) => return invalid_filter(error),
+    };
     let hidden: Vec<String> = p
         .hide
         .as_deref()
@@ -1356,5 +1386,41 @@ async fn handle_socket(mut socket: WebSocket, state: AppState) {
                 _ => break,              // closed or errored
             },
         }
+    }
+}
+
+#[cfg(test)]
+mod filter_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn malformed_filters_do_not_reach_preview_or_export() {
+        assert!(parse_filters(None).unwrap().is_empty());
+        assert!(parse_filters(Some("[]")).unwrap().is_empty());
+        assert!(parse_filters(Some("null")).is_err());
+
+        let response = api_preview(Query(PreviewParams {
+            db: "missing.duckdb".into(),
+            table: "items".into(),
+            limit: None,
+            offset: None,
+            q: None,
+            filter: Some("[".into()),
+            sort: None,
+            dir: None,
+        }))
+        .await;
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+
+        let response = api_export(Query(ExportParams {
+            db: "missing.duckdb".into(),
+            table: "items".into(),
+            format: None,
+            q: None,
+            filter: Some("[{}]".into()),
+            hide: None,
+        }))
+        .await;
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
     }
 }
