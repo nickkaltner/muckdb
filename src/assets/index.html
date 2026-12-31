@@ -1992,9 +1992,11 @@
     if (!db) return null;
     if (state.formats[db]) return state.formats[db];
     try {
-      const m = await (await fetch("/api/formats?db=" + encodeURIComponent(db))).json();
+      const response = await fetch("/api/formats?db=" + encodeURIComponent(db));
+      if (!response.ok) return null;
+      const m = await response.json();
       state.formats[db] = { columns: m.columns || {}, tables: m.tables || {} };
-    } catch (_) { state.formats[db] = { columns: {}, tables: {} }; }
+    } catch (_) { return null; }
     return state.formats[db];
   }
   // Resolve a column's format for a db (table-qualified wins over name-only).
@@ -2362,15 +2364,24 @@
   function buildFacetShell() {
     $("facet-panel").innerHTML = `<input class="facet-search" id="facet-search" type="search" placeholder="search all columns…" value="${attr(state.q)}" /><div id="facet-body"></div>`;
   }
-  async function loadFacets() {
-    const params = new URLSearchParams({ db: state.selDb, table: state.selTable });
+  let facetsReady = Promise.resolve();
+  function loadFacets() {
+    const { selDb, selTable } = state;
+    const params = new URLSearchParams({ db: selDb, table: selTable });
     if (state.q.trim()) params.set("q", state.q.trim());
     if (state.filters.length) params.set("filter", JSON.stringify(state.filters));
-    try {
-      const data = await (await fetch("/api/facets?" + params.toString())).json();
-      state.facets = data.error ? [] : (data.facets || []);
-    } catch (_) { state.facets = []; }
-    renderFacets();
+    const pending = (async () => {
+      let facets = [];
+      try {
+        const data = await (await fetch("/api/facets?" + params.toString())).json();
+        if (!data.error) facets = data.facets || [];
+      } catch (_) {}
+      if (facetsReady !== pending || state.selDb !== selDb || state.selTable !== selTable || state.mode !== "table") return;
+      state.facets = facets;
+      renderFacets();
+    })();
+    facetsReady = pending;
+    return pending;
   }
   function renderFacets() {
     const body = $("facet-body");
@@ -2665,9 +2676,13 @@
     else loadSchema();
   }
 
+  let rowsRequest = 0;
   async function loadRows() {
     const slot = $("result-body");
     if (!slot) return;
+    const request = ++rowsRequest;
+    const isCurrent = () => request === rowsRequest && slot === $("result-body")
+      && state.mode === "table" && state.subview === "rows";
     if (!slot.dataset.loaded) slot.innerHTML = '<div class="note">loading rows…</div>';
     const size = state.pageSize;
     const params = new URLSearchParams({ db: state.selDb, table: state.selTable, limit: size, offset: state.page * size });
@@ -2675,7 +2690,13 @@
     if (state.filters.length) params.set("filter", JSON.stringify(state.filters));
     if (state.sort) { params.set("sort", state.sort); params.set("dir", state.dir); }
     try {
-      const data = await (await fetch("/api/preview?" + params.toString())).json();
+      // Row controls depend on the facet types. Fetch both concurrently, and
+      // render only after the matching facet request has populated those types.
+      const [data] = await Promise.all([
+        fetch("/api/preview?" + params.toString()).then((response) => response.json()),
+        facetsReady,
+      ]);
+      if (!isCurrent()) return;
       if (data.error) { slot.innerHTML = `<div class="note err">${esc(data.error)}</div>`; return; }
       state.total = data.total || 0;
       const rc = $("tp-results");
@@ -2712,7 +2733,7 @@
         <button data-page="next" ${last ? "disabled" : ""}>next ›</button>
         <select class="psize" data-psize aria-label="rows per page">${opts}</select></div>`;
       maybeAutoFit();
-    } catch (e) { slot.innerHTML = `<div class="note err">${esc(String(e))}</div>`; }
+    } catch (e) { if (isCurrent()) slot.innerHTML = `<div class="note err">${esc(String(e))}</div>`; }
   }
   function cell(v, col, table, db, autoEpoch, filterable, row, allCols, nullFilterable) {
     // NULL cells get the same hover "+" (as "col is NULL") on any faceted

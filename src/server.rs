@@ -12,13 +12,13 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 use axum::Json;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use axum::extract::{Query, State};
+use axum::extract::{FromRef, Query, State};
 use axum::response::{Html, IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
 use axum::{Router, http::StatusCode, http::header};
 use notify::event::ModifyKind;
 use notify::{EventKind, RecursiveMode, Watcher};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tokio::sync::{Semaphore, broadcast};
 
@@ -28,15 +28,96 @@ use crate::{identity, introspect, paths, session, store, update};
 const PREVIEW_LIMIT: u32 = 25;
 const HISTORY_TRIM_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
 const WATCH_BATCH_INTERVAL: Duration = Duration::from_millis(120);
-const MAX_DASHBOARD_QUERIES: usize = 4;
+const DATABASE_WORKERS: usize = 4;
+const DATABASE_QUEUE_CAPACITY: usize = 64;
 
 #[derive(Clone)]
 struct AppState {
     tx: broadcast::Sender<String>,
     update: Arc<RwLock<update::Status>>,
-    query_slots: Arc<Semaphore>,
+    database: DatabaseExecutor,
     identity: identity::Identity,
     database_refreshes: Arc<Mutex<DatabaseRefreshes>>,
+}
+
+/// Shared budget for blocking database work initiated by HTTP requests.
+#[derive(Clone)]
+struct DatabaseExecutor {
+    workers: Arc<Semaphore>,
+    admitted: Arc<Semaphore>,
+}
+
+#[derive(Debug)]
+enum DatabaseWorkError {
+    Busy,
+    Failed(anyhow::Error),
+}
+
+impl IntoResponse for DatabaseWorkError {
+    fn into_response(self) -> Response {
+        match self {
+            Self::Busy => (
+                StatusCode::SERVICE_UNAVAILABLE,
+                [(header::RETRY_AFTER, "1")],
+                Json(json!({ "error": "database work queue is full; retry shortly" })),
+            )
+                .into_response(),
+            Self::Failed(error) => error_json(&error),
+        }
+    }
+}
+
+impl FromRef<AppState> for DatabaseExecutor {
+    fn from_ref(state: &AppState) -> Self {
+        state.database.clone()
+    }
+}
+
+impl DatabaseExecutor {
+    fn new(workers: usize, queue_capacity: usize) -> Self {
+        Self {
+            workers: Arc::new(Semaphore::new(workers)),
+            admitted: Arc::new(Semaphore::new(workers + queue_capacity)),
+        }
+    }
+
+    async fn run<T: Send + 'static>(
+        &self,
+        work: impl FnOnce() -> Result<T> + Send + 'static,
+    ) -> Result<T, DatabaseWorkError> {
+        let admission = self
+            .admitted
+            .clone()
+            .try_acquire_owned()
+            .map_err(|_| DatabaseWorkError::Busy)?;
+        let worker = self
+            .workers
+            .clone()
+            .acquire_owned()
+            .await
+            .context("database worker is unavailable")
+            .map_err(DatabaseWorkError::Failed)?;
+        // Keep both permits with the blocking job. Disconnecting a client
+        // frees a queued request, but cannot free a worker that's still running.
+        tokio::task::spawn_blocking(move || {
+            let (_admission, _worker) = (admission, worker);
+            work()
+        })
+        .await
+        .context("database task failed")
+        .and_then(|result| result)
+        .map_err(DatabaseWorkError::Failed)
+    }
+
+    async fn json<T: Serialize + Send + 'static>(
+        &self,
+        work: impl FnOnce() -> Result<T> + Send + 'static,
+    ) -> Response {
+        match self.run(work).await {
+            Ok(value) => Json(value).into_response(),
+            Err(error) => error.into_response(),
+        }
+    }
 }
 
 #[derive(Default)]
@@ -84,7 +165,7 @@ pub async fn run() -> Result<()> {
     let state = AppState {
         tx,
         update,
-        query_slots: Arc::new(Semaphore::new(MAX_DASHBOARD_QUERIES)),
+        database: DatabaseExecutor::new(DATABASE_WORKERS, DATABASE_QUEUE_CAPACITY),
         identity: identity::current(facade::resolved_port())?,
         database_refreshes: Arc::new(Mutex::new(DatabaseRefreshes::default())),
     };
@@ -442,11 +523,9 @@ struct TablesParams {
     db: String,
 }
 
-async fn api_tables(Query(p): Query<TablesParams>) -> Response {
-    match introspect::list_tables(&p.db) {
-        Ok(tables) => Json(json!({ "tables": tables })).into_response(),
-        Err(e) => error_json(&e),
-    }
+async fn api_tables(State(db): State<DatabaseExecutor>, Query(p): Query<TablesParams>) -> Response {
+    db.json(move || introspect::list_tables(&p.db).map(|tables| json!({ "tables": tables })))
+        .await
 }
 
 #[derive(Deserialize)]
@@ -478,26 +557,29 @@ fn invalid_filter(error: serde_json::Error) -> Response {
         .into_response()
 }
 
-async fn api_preview(Query(p): Query<PreviewParams>) -> Response {
+async fn api_preview(
+    State(db): State<DatabaseExecutor>,
+    Query(p): Query<PreviewParams>,
+) -> Response {
     let limit = p.limit.unwrap_or(PREVIEW_LIMIT).min(1000);
     let offset = p.offset.unwrap_or(0);
     let filters = match parse_filters(p.filter.as_deref()) {
         Ok(filters) => filters,
         Err(error) => return invalid_filter(error),
     };
-    match introspect::preview(
-        &p.db,
-        &p.table,
-        limit,
-        offset,
-        p.q.as_deref(),
-        &filters,
-        p.sort.as_deref(),
-        p.dir.as_deref(),
-    ) {
-        Ok(preview) => Json(preview).into_response(),
-        Err(e) => error_json(&e),
-    }
+    db.json(move || {
+        introspect::preview(
+            &p.db,
+            &p.table,
+            limit,
+            offset,
+            p.q.as_deref(),
+            &filters,
+            p.sort.as_deref(),
+            p.dir.as_deref(),
+        )
+    })
+    .await
 }
 
 #[derive(Deserialize)]
@@ -509,50 +591,34 @@ struct StatsParams {
     filter: Option<String>,
 }
 
-async fn api_stats(Query(p): Query<StatsParams>) -> Response {
+async fn api_stats(State(db): State<DatabaseExecutor>, Query(p): Query<StatsParams>) -> Response {
     let filters = match parse_filters(p.filter.as_deref()) {
         Ok(filters) => filters,
         Err(error) => return invalid_filter(error),
     };
-    match introspect::stats(&p.db, &p.table, p.q.as_deref(), &filters) {
-        Ok(stats) => Json(stats).into_response(),
-        Err(e) => error_json(&e),
-    }
+    db.json(move || introspect::stats(&p.db, &p.table, p.q.as_deref(), &filters))
+        .await
 }
 
 /// Pairwise prediction matrix — heavier than stats (one big duckdb script),
 /// so it runs on the blocking pool instead of a tokio worker.
-async fn api_predict(Query(p): Query<StatsParams>) -> Response {
+async fn api_predict(State(db): State<DatabaseExecutor>, Query(p): Query<StatsParams>) -> Response {
     let filters = match parse_filters(p.filter.as_deref()) {
         Ok(filters) => filters,
         Err(error) => return invalid_filter(error),
     };
-    let result = tokio::task::spawn_blocking(move || {
-        crate::predict::predict(&p.db, &p.table, p.q.as_deref(), &filters)
-    })
-    .await;
-    match result {
-        Ok(Ok(pred)) => Json(pred).into_response(),
-        Ok(Err(e)) => error_json(&e),
-        Err(e) => error_json(&anyhow::anyhow!("predict task failed: {e}")),
-    }
+    db.json(move || crate::predict::predict(&p.db, &p.table, p.q.as_deref(), &filters))
+        .await
 }
 
 /// Column-health metrics for the junk-data tab (same params as /api/stats).
-async fn api_junk(Query(p): Query<StatsParams>) -> Response {
+async fn api_junk(State(db): State<DatabaseExecutor>, Query(p): Query<StatsParams>) -> Response {
     let filters = match parse_filters(p.filter.as_deref()) {
         Ok(filters) => filters,
         Err(error) => return invalid_filter(error),
     };
-    let result = tokio::task::spawn_blocking(move || {
-        crate::predict::junk(&p.db, &p.table, p.q.as_deref(), &filters)
-    })
-    .await;
-    match result {
-        Ok(Ok(j)) => Json(j).into_response(),
-        Ok(Err(e)) => error_json(&e),
-        Err(e) => error_json(&anyhow::anyhow!("junk task failed: {e}")),
-    }
+    db.json(move || crate::predict::junk(&p.db, &p.table, p.q.as_deref(), &filters))
+        .await
 }
 
 #[derive(Deserialize)]
@@ -569,15 +635,18 @@ struct DbParam {
 }
 
 /// Merged column display formats (comments + registry) for a database.
-async fn api_formats(Query(p): Query<DbParam>) -> Response {
-    Json(crate::formats::merged_for(&p.db)).into_response()
+async fn api_formats(State(db): State<DatabaseExecutor>, Query(p): Query<DbParam>) -> Response {
+    db.json(move || Ok(crate::formats::merged_for(&p.db))).await
 }
 
 /// The query editor needs the selected database's real identifiers, rather
 /// than a static SQL schema: tables/views, their fields, and DuckDB's current
 /// keyword catalogue all feed completion and highlighting.
-async fn api_editor_schema(Query(p): Query<DbParam>) -> Response {
-    let result = tokio::task::spawn_blocking(move || -> Result<_> {
+async fn api_editor_schema(
+    State(db): State<DatabaseExecutor>,
+    Query(p): Query<DbParam>,
+) -> Response {
+    db.json(move || -> Result<_> {
         let tables = introspect::list_tables(&p.db)?;
         let mut relations = Vec::with_capacity(tables.len());
         for table in tables {
@@ -614,23 +683,19 @@ async fn api_editor_schema(Query(p): Query<DbParam>) -> Response {
         .collect::<Vec<_>>();
         Ok(json!({ "tables": relations, "keywords": keywords, "functions": functions }))
     })
-    .await;
-    match result {
-        Ok(Ok(schema)) => Json(schema).into_response(),
-        Ok(Err(e)) => error_json(&e),
-        Err(e) => error_json(&anyhow::anyhow!("editor schema lookup failed: {e}")),
-    }
+    .await
 }
 
-async fn api_facets(Query(p): Query<FacetsParams>) -> Response {
+async fn api_facets(State(db): State<DatabaseExecutor>, Query(p): Query<FacetsParams>) -> Response {
     let filters = match parse_filters(p.filter.as_deref()) {
         Ok(filters) => filters,
         Err(error) => return invalid_filter(error),
     };
-    match introspect::facets(&p.db, &p.table, p.q.as_deref(), &filters) {
-        Ok(facets) => Json(json!({ "facets": facets })).into_response(),
-        Err(e) => error_json(&e),
-    }
+    db.json(move || {
+        introspect::facets(&p.db, &p.table, p.q.as_deref(), &filters)
+            .map(|facets| json!({ "facets": facets }))
+    })
+    .await
 }
 
 #[derive(Deserialize)]
@@ -643,15 +708,16 @@ struct FacetValuesParams {
 }
 
 /// Every distinct value of one column, for the facet "show all" modal.
-async fn api_facet_values(Query(p): Query<FacetValuesParams>) -> Response {
+async fn api_facet_values(
+    State(db): State<DatabaseExecutor>,
+    Query(p): Query<FacetValuesParams>,
+) -> Response {
     let filters = match parse_filters(p.filter.as_deref()) {
         Ok(filters) => filters,
         Err(error) => return invalid_filter(error),
     };
-    match introspect::facet_values(&p.db, &p.table, &p.column, p.q.as_deref(), &filters) {
-        Ok(v) => Json(v).into_response(),
-        Err(e) => error_json(&e),
-    }
+    db.json(move || introspect::facet_values(&p.db, &p.table, &p.column, p.q.as_deref(), &filters))
+        .await
 }
 
 #[derive(Deserialize)]
@@ -678,7 +744,7 @@ fn safe_filename(name: &str) -> String {
         .collect()
 }
 
-async fn api_export(Query(p): Query<ExportParams>) -> Response {
+async fn api_export(State(db): State<DatabaseExecutor>, Query(p): Query<ExportParams>) -> Response {
     let fmt = p.format.as_deref().unwrap_or("csv").to_ascii_lowercase();
     let filters = match parse_filters(p.filter.as_deref()) {
         Ok(filters) => filters,
@@ -689,18 +755,22 @@ async fn api_export(Query(p): Query<ExportParams>) -> Response {
         .as_deref()
         .and_then(|h| serde_json::from_str(h).ok())
         .unwrap_or_default();
-    match introspect::export(&p.db, &p.table, &fmt, p.q.as_deref(), &filters, &hidden) {
-        Ok(body) => {
+    match db
+        .run(move || {
+            let body =
+                introspect::export(&p.db, &p.table, &fmt, p.q.as_deref(), &filters, &hidden)?;
+            let filename = safe_filename(&p.table);
+            Ok((body, fmt, filename))
+        })
+        .await
+    {
+        Ok((body, fmt, filename)) => {
             let (ctype, ext) = if fmt == "json" {
                 ("application/json", "json")
             } else {
                 ("text/csv", "csv")
             };
-            let disposition = format!(
-                "attachment; filename=\"{}.{}\"",
-                safe_filename(&p.table),
-                ext
-            );
+            let disposition = format!("attachment; filename=\"{filename}.{ext}\"");
             (
                 [
                     (header::CONTENT_TYPE, ctype.to_string()),
@@ -710,18 +780,17 @@ async fn api_export(Query(p): Query<ExportParams>) -> Response {
             )
                 .into_response()
         }
-        Err(e) => error_json(&e),
+        Err(error) => error.into_response(),
     }
 }
 
-async fn api_schema(Query(p): Query<StatsParams>) -> Response {
-    match introspect::schema(&p.db, &p.table) {
-        Ok(cols) => {
-            let sql = introspect::view_sql(&p.db, &p.table).ok().flatten();
-            Json(json!({ "columns": cols, "sql": sql })).into_response()
-        }
-        Err(e) => error_json(&e),
-    }
+async fn api_schema(State(db): State<DatabaseExecutor>, Query(p): Query<StatsParams>) -> Response {
+    db.json(move || {
+        let columns = introspect::schema(&p.db, &p.table)?;
+        let sql = introspect::view_sql(&p.db, &p.table).ok().flatten();
+        Ok(json!({ "columns": columns, "sql": sql }))
+    })
+    .await
 }
 
 #[derive(Deserialize)]
@@ -732,33 +801,24 @@ struct QueryParams {
     scalar: bool,
 }
 
-async fn api_query(State(state): State<AppState>, Query(p): Query<QueryParams>) -> Response {
-    let Ok(permit) = state.query_slots.acquire_owned().await else {
-        return error_json(&anyhow::anyhow!("query worker is unavailable"));
-    };
-    let result = tokio::task::spawn_blocking(move || {
-        let _permit = permit;
+async fn api_query(State(db): State<DatabaseExecutor>, Query(p): Query<QueryParams>) -> Response {
+    db.json(move || {
         if p.scalar {
             introspect::query_scalar(&p.db, &p.sql)
         } else {
             introspect::query(&p.db, &p.sql)
         }
     })
-    .await;
-    match result {
-        Ok(Ok(result)) => Json(result).into_response(),
-        Ok(Err(e)) => error_json(&e),
-        Err(e) => error_json(&anyhow::anyhow!("query task failed: {e}")),
-    }
+    .await
 }
 
 /// Resolve one database-backed Markdown image. URL-valued images redirect so
 /// the browser fetches them directly; BLOB/data images are served as bytes.
-async fn api_image(Query(p): Query<QueryParams>) -> Response {
-    let result = tokio::task::spawn_blocking(move || introspect::query_image(&p.db, &p.sql)).await;
+async fn api_image(State(db): State<DatabaseExecutor>, Query(p): Query<QueryParams>) -> Response {
+    let result = db.run(move || introspect::query_image(&p.db, &p.sql)).await;
     match result {
-        Ok(Ok(introspect::ImageSource::Url(url))) => Redirect::temporary(&url).into_response(),
-        Ok(Ok(introspect::ImageSource::Bytes { mime, data })) => (
+        Ok(introspect::ImageSource::Url(url)) => Redirect::temporary(&url).into_response(),
+        Ok(introspect::ImageSource::Bytes { mime, data }) => (
             [
                 (header::CONTENT_TYPE, mime),
                 (header::CACHE_CONTROL, "no-store"),
@@ -766,8 +826,7 @@ async fn api_image(Query(p): Query<QueryParams>) -> Response {
             data,
         )
             .into_response(),
-        Ok(Err(e)) => error_json(&e),
-        Err(e) => error_json(&anyhow::anyhow!("image query task failed: {e}")),
+        Err(error) => error.into_response(),
     }
 }
 
@@ -778,10 +837,19 @@ struct QueryExportParams {
     format: Option<String>,
 }
 
-async fn api_query_export(Query(p): Query<QueryExportParams>) -> Response {
+async fn api_query_export(
+    State(db): State<DatabaseExecutor>,
+    Query(p): Query<QueryExportParams>,
+) -> Response {
     let fmt = p.format.as_deref().unwrap_or("csv").to_ascii_lowercase();
-    match introspect::export_query(&p.db, &p.sql, &fmt) {
-        Ok(body) => {
+    match db
+        .run(move || {
+            let body = introspect::export_query(&p.db, &p.sql, &fmt)?;
+            Ok((body, fmt))
+        })
+        .await
+    {
+        Ok((body, fmt)) => {
             let (ctype, ext) = if fmt == "json" {
                 ("application/json", "json")
             } else {
@@ -799,7 +867,7 @@ async fn api_query_export(Query(p): Query<QueryExportParams>) -> Response {
             )
                 .into_response()
         }
-        Err(e) => error_json(&e),
+        Err(error) => error.into_response(),
     }
 }
 
@@ -812,16 +880,15 @@ struct SaveViewParams {
     overwrite: bool,
 }
 
-async fn api_save_view(axum::extract::Json(p): axum::extract::Json<SaveViewParams>) -> Response {
-    let result = tokio::task::spawn_blocking(move || {
-        introspect::save_view(&p.db, &p.name, &p.sql, p.overwrite)
+async fn api_save_view(
+    State(db): State<DatabaseExecutor>,
+    axum::extract::Json(p): axum::extract::Json<SaveViewParams>,
+) -> Response {
+    db.json(move || {
+        introspect::save_view(&p.db, &p.name, &p.sql, p.overwrite)?;
+        Ok(json!({ "ok": true }))
     })
-    .await;
-    match result {
-        Ok(Ok(())) => Json(json!({ "ok": true })).into_response(),
-        Ok(Err(e)) => error_json(&e),
-        Err(e) => error_json(&anyhow::anyhow!("save view failed: {e}")),
-    }
+    .await
 }
 
 async fn api_sessions() -> Response {
@@ -920,12 +987,12 @@ async fn api_session_todo(
     let event_id = id.clone();
     let touch_id = id.clone();
     let event_tile = p.tile.clone();
-    let result = tokio::task::spawn_blocking(move || {
-        session::set_todo_status(&id, &p.tile, &p.item, &p.status)
-    })
-    .await;
+    let result = state
+        .database
+        .run(move || session::set_todo_status(&id, &p.tile, &p.item, &p.status))
+        .await;
     match result {
-        Ok(Ok(true)) => {
+        Ok(true) => {
             // Tell open dashboards to refresh the one tile before touching the
             // session JSON. The subsequent watcher snapshot then only updates
             // its revision instead of replacing every panel node.
@@ -938,9 +1005,8 @@ async fn api_session_todo(
                 Err(e) => error_json(&anyhow::anyhow!("touching todo session failed: {e}")),
             }
         }
-        Ok(Ok(false)) => error_json(&anyhow::anyhow!("no such updateable todo tile")),
-        Ok(Err(e)) => error_json(&e),
-        Err(e) => error_json(&anyhow::anyhow!("todo update task failed: {e}")),
+        Ok(false) => error_json(&anyhow::anyhow!("no such updateable todo tile")),
+        Err(error) => error.into_response(),
     }
 }
 
@@ -1006,12 +1072,16 @@ async fn api_session_move(axum::extract::Json(p): axum::extract::Json<MoveParams
 }
 
 /// Bundle a session into a `.muckdb` zip download (the export button).
-async fn api_session_export(Query(p): Query<SessionParams>) -> Response {
+async fn api_session_export(
+    State(db): State<DatabaseExecutor>,
+    Query(p): Query<SessionParams>,
+) -> Response {
     let id = session::slug(&p.id);
-    let result =
-        tokio::task::spawn_blocking(move || crate::export::export_session_bytes(&id)).await;
+    let result = db
+        .run(move || crate::export::export_session_bytes(&id))
+        .await;
     match result {
-        Ok(Ok((name, bytes))) => (
+        Ok((name, bytes)) => (
             [
                 (header::CONTENT_TYPE, "application/zip".to_string()),
                 (
@@ -1022,21 +1092,23 @@ async fn api_session_export(Query(p): Query<SessionParams>) -> Response {
             bytes,
         )
             .into_response(),
-        Ok(Err(e)) => error_json(&e),
-        Err(e) => error_json(&anyhow::anyhow!("export task failed: {e}")),
+        Err(error) => error.into_response(),
     }
 }
 
 /// Install an uploaded `.muckdb` archive (the header import button). The
 /// session save lands in the watched sessions dir, so every viewer's session
 /// list updates on its own.
-async fn api_session_import(body: axum::body::Bytes) -> Response {
-    let result =
-        tokio::task::spawn_blocking(move || crate::export::import_and_install(&body)).await;
+async fn api_session_import(
+    State(db): State<DatabaseExecutor>,
+    body: axum::body::Bytes,
+) -> Response {
+    let result = db
+        .run(move || crate::export::import_and_install(&body))
+        .await;
     match result {
-        Ok(Ok(imported)) => Json(json!({ "ok": true, "id": imported.session.id })).into_response(),
-        Ok(Err(e)) => error_json(&e),
-        Err(e) => error_json(&anyhow::anyhow!("import task failed: {e}")),
+        Ok(imported) => Json(json!({ "ok": true, "id": imported.session.id })).into_response(),
+        Err(error) => error.into_response(),
     }
 }
 
@@ -1390,8 +1462,60 @@ async fn handle_socket(mut socket: WebSocket, state: AppState) {
 }
 
 #[cfg(test)]
-mod filter_tests {
+mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn database_executor_bounds_waiting_and_running_work() {
+        use std::future::{Future, poll_fn};
+        use std::task::Poll;
+
+        let executor = DatabaseExecutor::new(1, 1);
+        let (started, running) = tokio::sync::oneshot::channel();
+        let (release, finish) = mpsc::channel();
+
+        let worker = executor.clone();
+        let request = tokio::spawn(async move {
+            worker
+                .run(move || {
+                    started.send(()).unwrap();
+                    finish.recv().unwrap();
+                    Ok(())
+                })
+                .await
+        });
+        running.await.unwrap();
+
+        let mut queued = Box::pin(executor.run(|| Ok("queued")));
+        assert!(
+            poll_fn(|cx| Poll::Ready(queued.as_mut().poll(cx)))
+                .await
+                .is_pending()
+        );
+
+        let response = executor.run(|| Ok(())).await.unwrap_err().into_response();
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(response.headers()[header::RETRY_AFTER], "1");
+
+        drop(queued);
+        let mut queued = Box::pin(executor.run(|| Ok("replacement")));
+        assert!(
+            poll_fn(|cx| Poll::Ready(queued.as_mut().poll(cx)))
+                .await
+                .is_pending()
+        );
+
+        request.abort();
+        assert!(request.await.unwrap_err().is_cancelled());
+        assert!(
+            poll_fn(|cx| Poll::Ready(queued.as_mut().poll(cx)))
+                .await
+                .is_pending()
+        );
+
+        release.send(()).unwrap();
+        assert_eq!(queued.await.unwrap(), "replacement");
+    }
 
     #[tokio::test]
     async fn malformed_filters_do_not_reach_preview_or_export() {
@@ -1399,27 +1523,34 @@ mod filter_tests {
         assert!(parse_filters(Some("[]")).unwrap().is_empty());
         assert!(parse_filters(Some("null")).is_err());
 
-        let response = api_preview(Query(PreviewParams {
-            db: "missing.duckdb".into(),
-            table: "items".into(),
-            limit: None,
-            offset: None,
-            q: None,
-            filter: Some("[".into()),
-            sort: None,
-            dir: None,
-        }))
+        let db = DatabaseExecutor::new(1, 0);
+        let response = api_preview(
+            State(db.clone()),
+            Query(PreviewParams {
+                db: "missing.duckdb".into(),
+                table: "items".into(),
+                limit: None,
+                offset: None,
+                q: None,
+                filter: Some("[".into()),
+                sort: None,
+                dir: None,
+            }),
+        )
         .await;
         assert_eq!(response.status(), StatusCode::BAD_REQUEST);
 
-        let response = api_export(Query(ExportParams {
-            db: "missing.duckdb".into(),
-            table: "items".into(),
-            format: None,
-            q: None,
-            filter: Some("[{}]".into()),
-            hide: None,
-        }))
+        let response = api_export(
+            State(db),
+            Query(ExportParams {
+                db: "missing.duckdb".into(),
+                table: "items".into(),
+                format: None,
+                q: None,
+                filter: Some("[{}]".into()),
+                hide: None,
+            }),
+        )
         .await;
         assert_eq!(response.status(), StatusCode::BAD_REQUEST);
     }
