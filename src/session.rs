@@ -989,27 +989,132 @@ const BOOL_FLAGS: &[&str] = &[
 ];
 
 impl Args {
-    fn parse(args: &[String]) -> Self {
+    fn parse(action: &str, args: &[String]) -> Result<Self> {
+        let allowed = match action {
+            "settings" => ["patch", "reset", "tile"].as_slice(),
+            "create" => ["agent-session", "claude", "title"].as_slice(),
+            "post" => ["db", "markdown", "md", "name", "title"].as_slice(),
+            "mermaid" => ["caption", "mmd", "name", "source", "title"].as_slice(),
+            "ml-architecture" => ["caption", "json", "name", "source", "title"].as_slice(),
+            "section" => ["name", "title"].as_slice(),
+            "context" | "agent-metadata" => ["markdown", "md"].as_slice(),
+            "move" => ["after", "before", "down", "tile", "to", "up"].as_slice(),
+            "tile" => [
+                "accent-max",
+                "accent-min",
+                "autonumber",
+                "band",
+                "bars",
+                "bold-max",
+                "bold-min",
+                "caption",
+                "chart",
+                "color",
+                "db",
+                "depends-on",
+                "desc",
+                "direction",
+                "duration",
+                "end",
+                "event",
+                "from",
+                "from-label",
+                "from-lat",
+                "from-lon",
+                "from-mark",
+                "from-port",
+                "from-type",
+                "from-within",
+                "group",
+                "group-branch",
+                "id",
+                "include-presentation",
+                "label",
+                "lane",
+                "lat",
+                "limit",
+                "lon",
+                "message-type",
+                "name",
+                "no-validate",
+                "no-values",
+                "routing",
+                "skip-presentation",
+                "spacing",
+                "sql",
+                "stack",
+                "start",
+                "target",
+                "threshold",
+                "title",
+                "to",
+                "to-label",
+                "to-lat",
+                "to-lon",
+                "to-mark",
+                "to-port",
+                "to-type",
+                "to-within",
+                "trend",
+                "value",
+                "view",
+                "x",
+                "xlabel",
+                "y",
+                "y-range",
+                "ylabel",
+            ]
+            .as_slice(),
+            "screenshot" | "shot" => ["height", "out", "theme", "tile", "width"].as_slice(),
+            "export" => ["out"].as_slice(),
+            "hide" => ["restore", "tile"].as_slice(),
+            "rm" => ["tile"].as_slice(),
+            _ => &[],
+        };
         let mut flags = Vec::new();
         let mut positionals = Vec::new();
         let mut i = 0;
         while i < args.len() {
             let a = &args[i];
-            if let Some(key) = a.strip_prefix("--") {
-                if BOOL_FLAGS.contains(&key) {
-                    flags.push((key.to_string(), String::new()));
-                    i += 1;
-                    continue;
+            if a == "--" {
+                positionals.extend_from_slice(&args[i + 1..]);
+                break;
+            }
+            if let Some(flag) = a.strip_prefix("--") {
+                let (key, inline) = flag
+                    .split_once('=')
+                    .map_or((flag, None), |(key, value)| (key, Some(value)));
+                if key != "session" && !allowed.contains(&key) {
+                    bail!("unknown flag --{key} for session {action}");
                 }
-                let val = args.get(i + 1).cloned().unwrap_or_default();
-                flags.push((key.to_string(), val));
-                i += 2;
+                i += 1;
+                let value = if BOOL_FLAGS.contains(&key) {
+                    if inline.is_some() {
+                        bail!("--{key} does not take a value");
+                    }
+                    ""
+                } else if let Some(value) = inline {
+                    value
+                } else {
+                    let value = args
+                        .get(i)
+                        .filter(|value| {
+                            !value.strip_prefix("--").is_some_and(|flag| {
+                                let key = flag.split_once('=').map_or(flag, |(key, _)| key);
+                                key.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')
+                            })
+                        })
+                        .with_context(|| format!("--{key} requires a value"))?;
+                    i += 1;
+                    value
+                };
+                flags.push((key.to_string(), value.to_string()));
             } else {
                 positionals.push(a.clone());
                 i += 1;
             }
         }
-        Self { flags, positionals }
+        Ok(Self { flags, positionals })
     }
     fn get(&self, key: &str) -> Option<&str> {
         self.flags
@@ -1642,7 +1747,7 @@ fn read_ml_architecture_spec(value: &str, inline: bool) -> Result<Value> {
 /// Entry point for `muckdb session <action> ...`.
 pub fn cli(args: &[String]) -> Result<i32> {
     let action = args.first().map(String::as_str).unwrap_or("");
-    let p = Args::parse(&args[1..]);
+    let p = Args::parse(action, args.get(1..).unwrap_or_default())?;
     // The session is the first positional (or --session).
     let session_arg = p
         .positionals
@@ -1882,15 +1987,22 @@ pub fn cli(args: &[String]) -> Result<i32> {
         "tile" => {
             let id = session_id
                 .context("usage: muckdb session tile <name> --name T --db D (--view V|--sql S)")?;
-            let _lock = lock_session(&id)?;
-            let mut s = load_or_new(&id, None)?;
             let tile_name = p.get("name").context("--name <tile> required")?.to_string();
             let db = crate::paths::resolve_db_path(p.get("db").context("--db <path> required")?)?;
             let view = p.get("view").map(str::to_string);
             let sql = p.get("sql").map(str::to_string);
-            if view.is_none() && sql.is_none() {
-                bail!("a data tile needs --view <name> or --sql <query>");
+            if view.is_some() == sql.is_some() {
+                bail!("a data tile needs exactly one of --view <name> or --sql <query>");
             }
+            if view
+                .as_deref()
+                .or(sql.as_deref())
+                .is_some_and(|source| source.trim().is_empty())
+            {
+                bail!("--view and --sql require a nonempty source");
+            }
+            let _lock = lock_session(&id)?;
+            let mut s = load_or_new(&id, None)?;
             let y = p
                 .get("y")
                 .map(|s| {
@@ -2591,9 +2703,9 @@ mod tests {
 
     #[test]
     fn args_parse_separates_flags_and_positionals() {
-        let raw = [s("create"), s("demo"), s("--title"), s("My demo")];
-        let a = Args::parse(&raw);
-        assert_eq!(a.positionals, vec!["create", "demo"]);
+        let raw = [s("demo"), s("--title"), s("My demo")];
+        let a = Args::parse("create", &raw).unwrap();
+        assert_eq!(a.positionals, vec!["demo"]);
         assert_eq!(a.get("title"), Some("My demo"));
         assert_eq!(a.get("missing"), None);
     }
@@ -2608,17 +2720,21 @@ mod tests {
             s("--x"),
             s("col"),
         ];
-        let a = Args::parse(&raw);
+        let a = Args::parse("tile", &raw).unwrap();
         assert_eq!(a.get_all("event"), vec!["a|one", "b|two"]);
         assert_eq!(a.get_all("x"), vec!["col"]);
         assert!(a.get_all("nope").is_empty());
     }
 
     #[test]
-    fn args_trailing_flag_without_value_is_empty_string() {
-        let raw = [s("--flag")];
-        let a = Args::parse(&raw);
-        assert_eq!(a.get("flag"), Some(""));
+    fn args_reject_unknown_flags_and_missing_values() {
+        assert!(Args::parse("tile", &[s("--veiw"), s("items")]).is_err());
+        assert!(Args::parse("tile", &[s("--view")]).is_err());
+        assert!(Args::parse("tile", &[s("--view"), s("--no-validate")]).is_err());
+
+        let args = Args::parse("tile", &[s("--view=--items"), s("--no-validate")]).unwrap();
+        assert_eq!(args.get("view"), Some("--items"));
+        assert!(args.get("no-validate").is_some());
     }
 
     #[test]
@@ -2640,7 +2756,7 @@ mod tests {
             s("--db"),
             s("x.duckdb"),
         ];
-        let a = Args::parse(&raw);
+        let a = Args::parse("tile", &raw).unwrap();
         assert_eq!(a.get("no-validate"), Some(""));
         assert_eq!(a.get("skip-presentation"), Some(""));
         assert_eq!(a.get("db"), Some("x.duckdb"));
@@ -2743,16 +2859,19 @@ mod tests {
 
     #[test]
     fn agent_session_flag_prefers_neutral_name_and_keeps_legacy_alias() {
-        let legacy = Args::parse(&[s("--claude"), s("legacy-id")]);
+        let legacy = Args::parse("create", &[s("--claude"), s("legacy-id")]).unwrap();
         assert_eq!(agent_session_arg(&legacy), Some("legacy-id"));
 
-        let both = Args::parse(&[
-            s("--claude"),
-            s("legacy-id"),
-            s("--agent-session"),
-            s("agent-id"),
-        ]);
-        assert_eq!(agent_session_arg(&both), Some("agent-id"));
+        let both = Args::parse(
+            "create",
+            &[
+                s("--claude"),
+                s("legacy-id"),
+                s("--agent-session"),
+                s("agent-id"),
+            ],
+        );
+        assert_eq!(agent_session_arg(&both.unwrap()), Some("agent-id"));
     }
 
     // ---- timeline validation (needs the `duckdb` CLI) --------------------

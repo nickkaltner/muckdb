@@ -4104,7 +4104,7 @@
     const t = sessionTile(name); if (!t || (t.type !== "view" && t.type !== "mlarchitecture" && t.type !== "mermaid")) return;
     postActivity(name, "zoom");
     state.zoomPanel = name; syncUrl(true);
-    const exploreBtn = t.view ? `<button class="zoom-explore" data-zexplore>explore</button>` : "";
+    const exploreBtn = t.view && !t.sql ? `<button class="zoom-explore" data-zexplore>explore</button>` : "";
     const copyImgBtn = `<button class="zoom-copyimg" data-copyimg="${attr(t.name)}" title="Copy panel as image">${SVG_COPYIMG} copy image</button>`;
     const layer = document.createElement("div");
     layer.className = "zoom-overlay";
@@ -5539,7 +5539,7 @@
       : "";
     const topologyControls = kind === "topology" ? topologyLayoutControls(topologyLayoutMode(t.db, t.view || null, t.name), ["one", "two", "wide"], topologyAutomaticLayout(t.db, t.view || null, t.name)) : "";
     const zoomBtn = zoomTileBtn(t.name);
-    const explore = t.view ? `<button class="panel-act" data-explore="${attr(t.name)}">explore</button>` : "";
+    const explore = t.view && !t.sql ? `<button class="panel-act" data-explore="${attr(t.name)}">explore</button>` : "";
     const mapToggle = kind === "map" ? mapModeToggle() : "";
     const mermaidBtn = kind === "sequence" || kind === "quadrant" ? `<button class="panel-act" data-mermaid="${attr(t.name)}" title="Copy as mermaid.js">mermaid</button>` : "";
     const presentBtn = kind === "todo" ? `<button class="panel-act icon${t.skip_presentation ? " active" : ""}" data-presentation="${attr(t.name)}" title="${t.skip_presentation ? "Include in presentation" : "Skip in presentation"}" aria-label="Toggle presentation inclusion">${SVG_PRESENT}</button>` : "";
@@ -5731,7 +5731,7 @@
     if (truncated) {
       const note = document.createElement("div");
       note.className = "note tile-limit-note";
-      note.textContent = `Showing first ${limit.toLocaleString()} rows. This is a partial result.${t.view ? " Explore the view for all rows." : ""}`;
+      note.textContent = `Showing first ${limit.toLocaleString()} rows. This is a partial result.${t.view && !t.sql ? " Explore the view for all rows." : ""}`;
       slot.before(note);
     }
     const kind = (t.chart && t.chart.kind) || "table";
@@ -10808,7 +10808,7 @@
   }
   function exploreTile(name) {
     const t = (state.sessionData && state.sessionData.tiles || []).find((x) => x.name === name);
-    if (!t || !t.view) return;
+    if (!t || !t.view || t.sql) return;
     postActivity(name, "explore");
     setTab("databases", { silent: true });
     selectDb(t.db, { table: t.view, sub: "rows" });
