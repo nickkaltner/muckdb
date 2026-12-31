@@ -1674,18 +1674,22 @@ pub fn cli(args: &[String]) -> Result<i32> {
         .cloned()
         .or_else(|| p.get("session").map(str::to_string));
 
-    // Session subcommands identify their dashboard explicitly, so keep its
-    // current thread fresh even when MUCKDB_SESSION was not exported.
-    if !matches!(action, "create" | "list" | "import" | "settings")
-        && let Some(name) = &session_arg
+    let session_id = match action {
+        "create" | "list" | "import" => None,
+        _ => session_arg
+            .as_deref()
+            .map(resolve_session_or_agent_session)
+            .transpose()?,
+    };
+    if action != "settings"
+        && let Some(id) = &session_id
     {
-        let id = resolve_session_or_agent_session(name)?;
-        sync_current_thread(&id)?;
+        sync_current_thread(id)?;
     }
 
     match action {
         "settings" => {
-            let name = session_arg.context(
+            let id = session_id.context(
                 "usage: muckdb session settings <name> --tile TILE [--patch JSON|- | --reset]",
             )?;
             let tile = p.get("tile").context("--tile TILE required")?;
@@ -1696,7 +1700,6 @@ pub fn cli(args: &[String]) -> Result<i32> {
                 (None, Some(_)) => Some(Value::Null),
                 (None, None) => None,
             };
-            let id = resolve_session_or_agent_session(&name)?;
             println!(
                 "{}",
                 serde_json::to_string_pretty(&tile_display(&id, tile, patch, false)?)?
@@ -1735,8 +1738,7 @@ pub fn cli(args: &[String]) -> Result<i32> {
             Ok(0)
         }
         "post" => {
-            let name = session_arg.context("usage: muckdb session post <name> --md <text|->")?;
-            let id = slug(&name);
+            let id = session_id.context("usage: muckdb session post <name> --md <text|->")?;
             let _lock = lock_session(&id)?;
             let md = read_md(
                 p.get("md")
@@ -1770,10 +1772,9 @@ pub fn cli(args: &[String]) -> Result<i32> {
             Ok(0)
         }
         "mermaid" => {
-            let name = session_arg.context(
+            let id = session_id.context(
                 "usage: muckdb session mermaid <name> --name TILE (--source FILE|- | --mmd TEXT|-)",
             )?;
-            let id = slug(&name);
             let _lock = lock_session(&id)?;
             let (raw, inline) = if let Some(value) = p.get("source") {
                 (value, false)
@@ -1798,10 +1799,9 @@ pub fn cli(args: &[String]) -> Result<i32> {
             Ok(0)
         }
         "ml-architecture" => {
-            let name = session_arg.context(
+            let id = session_id.context(
                 "usage: muckdb session ml-architecture <name> --name TILE (--source FILE|- | --json JSON)",
             )?;
-            let id = slug(&name);
             let _lock = lock_session(&id)?;
             let (raw, inline) = if let Some(value) = p.get("source") {
                 (value, false)
@@ -1826,9 +1826,8 @@ pub fn cli(args: &[String]) -> Result<i32> {
             Ok(0)
         }
         "section" => {
-            let name = session_arg
+            let id = session_id
                 .context("usage: muckdb session section <name> --name TILE --title HEADING")?;
-            let id = slug(&name);
             let _lock = lock_session(&id)?;
             let tile_name = p.get("name").context("--name <tile> required")?.to_string();
             let tile = Tile::Section {
@@ -1847,9 +1846,8 @@ pub fn cli(args: &[String]) -> Result<i32> {
         // rendered on the dashboard. It gives later agents provenance for every
         // source feeding the session and durable notes about its assumptions.
         "context" | "agent-metadata" => {
-            let name = session_arg
+            let id = session_id
                 .context("usage: muckdb session context <name|agent-session-uid> <read|save> [--md <text|->]")?;
-            let id = resolve_session_or_agent_session(&name)?;
             let op = p
                 .positionals
                 .get(1)
@@ -1880,10 +1878,9 @@ pub fn cli(args: &[String]) -> Result<i32> {
             }
         }
         "move" => {
-            let name = session_arg.context(
+            let id = session_id.context(
                 "usage: muckdb session move <name> --tile T (--up | --down | --to N | --before X | --after X)",
             )?;
-            let id = slug(&name);
             let tile = p.get("tile").context("--tile <name> required")?;
             let mv = if p.get("up").is_some() {
                 Move::Up
@@ -1907,9 +1904,8 @@ pub fn cli(args: &[String]) -> Result<i32> {
             }
         }
         "tile" => {
-            let name = session_arg
+            let id = session_id
                 .context("usage: muckdb session tile <name> --name T --db D (--view V|--sql S)")?;
-            let id = slug(&name);
             let _lock = lock_session(&id)?;
             let mut s = load_or_new(&id, None)?;
             let tile_name = p.get("name").context("--name <tile> required")?.to_string();
@@ -2067,9 +2063,8 @@ pub fn cli(args: &[String]) -> Result<i32> {
         // Capture the dashboard (or one panel) as a PNG so agents can *see*
         // what they built. Renders via a local headless Chromium.
         "screenshot" | "shot" => {
-            let name = session_arg
+            let id = session_id
                 .context("usage: muckdb session screenshot <name> [--tile T] [--out F.png]")?;
-            let id = slug(&name);
             let s = load(&id)?.with_context(|| format!("no such session '{id}'"))?;
             let tile = p.get("tile").map(str::to_string);
             if let Some(t) = &tile
@@ -2114,9 +2109,8 @@ pub fn cli(args: &[String]) -> Result<i32> {
         // Bundle a session + full snapshots of its databases into a portable
         // `<id>.muckdb` zip (import on any machine with `session import`).
         "export" => {
-            let name =
-                session_arg.context("usage: muckdb session export <name> [--out FILE.muckdb]")?;
-            let id = slug(&name);
+            let id =
+                session_id.context("usage: muckdb session export <name> [--out FILE.muckdb]")?;
             let out = p.get("out").map(PathBuf::from);
             let path = crate::export::export_session(&id, out)?;
             let abs = path.canonicalize().unwrap_or(path);
@@ -2141,24 +2135,22 @@ pub fn cli(args: &[String]) -> Result<i32> {
             Ok(0)
         }
         "hide" => {
-            let name =
-                session_arg.context("usage: muckdb session hide <name> --tile T [--restore]")?;
+            let id =
+                session_id.context("usage: muckdb session hide <name> --tile T [--restore]")?;
             let tile = p
                 .get("tile")
                 .filter(|tile| !tile.is_empty())
                 .context("--tile <name> required")?;
-            let id = resolve_session_or_agent_session(&name)?;
             let restore = p.get("restore").is_some();
             if !set_tile_trashed(&id, tile, !restore)? {
-                bail!("no such session or tile: {name}/{tile}");
+                bail!("no such session or tile: {id}/{tile}");
             }
             let action = if restore { "restored" } else { "hidden" };
             println!("{action} tile '{tile}' in session {id}");
             Ok(0)
         }
         "rm" => {
-            let name = session_arg.context("usage: muckdb session rm <name> [--tile T]")?;
-            let id = slug(&name);
+            let id = session_id.context("usage: muckdb session rm <name> [--tile T]")?;
             let _lock = lock_session(&id)?;
             if let Some(tile) = p.get("tile") {
                 if let Some(mut s) = load(&id)? {
