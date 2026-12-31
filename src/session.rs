@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::Read;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Mutex;
 
 use anyhow::{Context, Result, bail};
@@ -1094,30 +1094,6 @@ fn is_volatile_path(db: &str) -> bool {
     db.starts_with(&temp) || db.starts_with("/tmp/") || db.starts_with("/var/tmp/")
 }
 
-/// Resolve a database reference before it is persisted in a session tile.
-///
-/// Tiles are rendered by the daemon, whose working directory is not necessarily
-/// the CLI's working directory. Persisting a relative path would therefore pass
-/// CLI-time validation but fail when the dashboard is viewed. Canonicalise an
-/// existing path (which also resolves symlinks); retain an absolute lexical path
-/// for a not-yet-created database so `--no-validate` keeps its documented use.
-fn resolve_db_path_from(base: &Path, db: &str) -> PathBuf {
-    let path = Path::new(db);
-    let absolute = if path.is_absolute() {
-        path.to_path_buf()
-    } else {
-        base.join(path)
-    };
-    fs::canonicalize(&absolute).unwrap_or(absolute)
-}
-
-pub(crate) fn resolve_db_path(db: &str) -> Result<String> {
-    let cwd = std::env::current_dir().context("resolving the current directory for --db")?;
-    Ok(resolve_db_path_from(&cwd, db)
-        .to_string_lossy()
-        .into_owned())
-}
-
 fn validate_tile(db: &str, view: Option<&str>, sql: Option<&str>, chart: &Chart) -> Result<()> {
     if !std::path::Path::new(db).exists() {
         bail!("database not found: {db}");
@@ -1758,7 +1734,7 @@ pub fn cli(args: &[String]) -> Result<i32> {
                 name: p.get("name").unwrap_or("note").to_string(),
                 title: p.get("title").map(str::to_string),
                 markdown: md,
-                db: p.get("db").map(resolve_db_path).transpose()?,
+                db: p.get("db").map(crate::paths::resolve_db_path).transpose()?,
                 trashed: false,
             };
             let mut s = load_or_new(&id, None)?;
@@ -1909,7 +1885,7 @@ pub fn cli(args: &[String]) -> Result<i32> {
             let _lock = lock_session(&id)?;
             let mut s = load_or_new(&id, None)?;
             let tile_name = p.get("name").context("--name <tile> required")?.to_string();
-            let db = resolve_db_path(p.get("db").context("--db <path> required")?)?;
+            let db = crate::paths::resolve_db_path(p.get("db").context("--db <path> required")?)?;
             let view = p.get("view").map(str::to_string);
             let sql = p.get("sql").map(str::to_string);
             if view.is_none() && sql.is_none() {
@@ -2678,13 +2654,13 @@ mod tests {
         fs::write(&db, []).unwrap();
 
         assert_eq!(
-            resolve_db_path_from(&base, "tile.duckdb"),
+            crate::paths::resolve_db_path_from(&base, "tile.duckdb"),
             db.canonicalize().unwrap()
         );
         // Keep `--no-validate` useful for a database that will be created later,
         // while still making its stored path independent of the daemon's cwd.
         assert_eq!(
-            resolve_db_path_from(&base, "later.duckdb"),
+            crate::paths::resolve_db_path_from(&base, "later.duckdb"),
             base.join("later.duckdb")
         );
 

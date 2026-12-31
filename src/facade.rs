@@ -70,10 +70,8 @@ pub fn detect_db_path(args: &[String], cwd: &Path) -> Option<String> {
         if arg == ":memory:" {
             return None;
         }
-        let p = PathBuf::from(arg);
-        let abs = if p.is_absolute() { p } else { cwd.join(p) };
-        let abs = abs.canonicalize().unwrap_or(abs);
-        return Some(abs.to_string_lossy().into_owned());
+        let path = crate::paths::resolve_db_path_from(cwd, arg);
+        return Some(path.to_string_lossy().into_owned());
     }
     None
 }

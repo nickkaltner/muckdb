@@ -251,7 +251,7 @@ async fn api_database_refresh(
     State(state): State<AppState>,
     Json(p): Json<DatabaseRefreshParams>,
 ) -> Response {
-    let db = match session::resolve_db_path(&p.db) {
+    let db = match crate::paths::resolve_db_path(&p.db) {
         Ok(db) => db,
         Err(error) => return error_json(&error),
     };

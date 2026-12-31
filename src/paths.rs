@@ -5,7 +5,7 @@
 //! (`~/Library/Application Support/muckdb`).
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use directories::ProjectDirs;
@@ -69,6 +69,26 @@ pub fn daemon_log(port: u16) -> Result<PathBuf> {
         format!("daemon-{port}.log")
     };
     Ok(state_dir()?.join(name))
+}
+
+/// Resolve database paths relative to the caller, keeping an absolute path
+/// for files that do not exist yet.
+pub(crate) fn resolve_db_path_from(base: &Path, db: &str) -> PathBuf {
+    let path = Path::new(db);
+    let absolute = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        base.join(path)
+    };
+    std::fs::canonicalize(&absolute).unwrap_or(absolute)
+}
+
+pub(crate) fn resolve_db_path(db: &str) -> Result<String> {
+    let cwd =
+        std::env::current_dir().context("resolving the current directory for the database path")?;
+    Ok(resolve_db_path_from(&cwd, db)
+        .to_string_lossy()
+        .into_owned())
 }
 
 #[cfg(test)]

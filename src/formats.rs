@@ -230,7 +230,7 @@ pub fn cli(args: &[String]) -> Result<i32> {
     if column.starts_with("--") {
         return usage();
     }
-    let db_id = store::db_id(db);
+    let db_id = store::db_id(&paths::resolve_db_path(db)?);
     let mut table: Option<String> = None;
     let mut clear = false;
     let mut fmt = Format::default();
@@ -308,12 +308,18 @@ fn currency_symbol(code: &str) -> String {
 }
 
 fn list(db: Option<&str>) -> Result<i32> {
-    let filter = db.map(store::db_id);
+    let resolved_id = db
+        .map(paths::resolve_db_path)
+        .transpose()?
+        .as_deref()
+        .map(store::db_id);
+    let legacy_id = db.map(store::db_id);
     let entries = load_registry()?;
-    for e in entries
-        .iter()
-        .filter(|e| filter.as_deref().is_none_or(|d| e.db == d))
-    {
+    for e in entries.iter().filter(|e| {
+        resolved_id
+            .as_deref()
+            .is_none_or(|id| e.db == id || legacy_id.as_deref() == Some(e.db.as_str()))
+    }) {
         let scope = e
             .table
             .as_deref()
