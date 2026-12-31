@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import type { Page } from '@playwright/test';
 
-// Contents is available in the wide desktop layout. Touch uses the same handles.
+// Contents is available in the wide desktop layout. Touch uses the same entries.
 test.use({ viewport: { width: 1600, height: 900 }, hasTouch: true });
 
 async function openSession(page: Page, state: E2EState, extra = 0): Promise<string> {
@@ -23,7 +23,7 @@ async function openSession(page: Page, state: E2EState, extra = 0): Promise<stri
   await page.addInitScript(() => localStorage.setItem('muckdb.toc', '1'));
   await page.goto(`/session/${session}/`);
   await expect(page.locator('#session-toc')).toBeVisible();
-  await expect(page.locator('#session-toc [data-toc-move]')).toHaveCount(5 + extra);
+  await expect(page.locator('#session-toc [data-toc]')).toHaveCount(5 + extra);
   await expect(page.locator('[data-tile="chart"] canvas')).toBeVisible();
   return session;
 }
@@ -32,9 +32,9 @@ const panels = (page: Page) => page.locator('#panels > .panel').evaluateAll(node
 const contents = (page: Page) => page.locator('#session-toc [data-toc]').evaluateAll(nodes => nodes.map(node => (node as HTMLElement).dataset.toc));
 
 async function drag(page: Page, name: string, anchor: string, side: 'before' | 'after') {
-  const handle = page.locator(`[data-toc-move="${name}"]`);
+  const item = page.locator(`[data-toc="${name}"]`);
   const target = page.locator(`[data-toc-row="${anchor}"]`);
-  const start = await handle.boundingBox(), end = await target.boundingBox();
+  const start = await item.boundingBox(), end = await target.boundingBox();
   if (!start || !end) throw new Error('missing sidebar entry bounds');
   await page.mouse.move(start.x + start.width / 2, start.y + start.height / 2);
   await page.mouse.down();
@@ -59,7 +59,7 @@ test('dragging saves order, updates another viewer, and retains mounted charts a
   expect(saved.tiles.map((tile: any) => tile.name)).toEqual(['analysis', 'chart', 'intro', 'old', 'details', 'end']);
   expect(saved.tiles.find((tile: any) => tile.name === 'old').trashed).toBe(true);
   await expect(page.locator('#session-toc [data-restore="old"]')).toBeVisible();
-  await expect(page.locator('#session-toc [data-toc-move="old"]')).toHaveCount(0);
+  await expect(page.locator('#session-toc [data-toc="old"]')).toHaveCount(0);
   await page.reload();
   await expect.poll(() => contents(page)).toEqual(order);
   await expect.poll(() => panels(page)).toEqual(order);
@@ -69,9 +69,9 @@ test('dragging saves order, updates another viewer, and retains mounted charts a
   await other.close();
 });
 
-test('keyboard reordering moves sections individually and keeps the handle focused', async ({ page, e2eState }) => {
+test('keyboard reordering moves sections individually and keeps the entry focused', async ({ page, e2eState }) => {
   await openSession(page, e2eState);
-  const section = page.locator('[data-toc-move="analysis"]');
+  const section = page.locator('[data-toc="analysis"]');
   await section.focus();
   await section.press('ArrowDown');
   await expect.poll(() => panels(page)).toEqual(['intro', 'chart', 'analysis', 'details', 'end']);
@@ -81,10 +81,13 @@ test('keyboard reordering moves sections individually and keeps the handle focus
   await expect.poll(() => panels(page)).toEqual(['intro', 'analysis', 'chart', 'details', 'end']);
   await expect(section).toBeFocused();
   // Boundary moves are no-ops; Enter on navigation still jumps to a panel.
-  await page.locator('[data-toc-move="intro"]').press('ArrowUp');
+  await page.locator('[data-toc="intro"]').press('ArrowUp');
   await expect.poll(() => panels(page)).toEqual(['intro', 'analysis', 'chart', 'details', 'end']);
-  await page.locator('[data-toc="details"]').click();
-  await expect(page.locator('[data-toc="details"]')).toHaveClass(/active/);
+  const details = page.locator('[data-toc="details"]');
+  await details.click();
+  await expect(details).toHaveClass(/active/);
+  await page.locator('[data-toc="chart"]').press('Enter');
+  await expect(page.locator('[data-toc="chart"]')).toHaveClass(/active/);
 });
 
 test('failed moves leave both lists in sync and invalid API moves preserve the session', async ({ page, e2eState }) => {
@@ -105,7 +108,7 @@ test('failed moves leave both lists in sync and invalid API moves preserve the s
   await expect(page.locator('#toast')).toContainText('Could not save this move');
   await expect.poll(() => panels(page)).toEqual(['intro', 'analysis', 'chart', 'details', 'end']);
   await expect.poll(() => contents(page)).toEqual(['intro', 'analysis', 'chart', 'details', 'end']);
-  await expect(page.locator('[data-toc-move="intro"]')).toBeEnabled();
+  await expect(page.locator('[data-toc="intro"]')).toBeEnabled();
 });
 
 test('long contents auto-scroll during a drag and Escape cancels without saving', async ({ page, e2eState }) => {
@@ -113,8 +116,8 @@ test('long contents auto-scroll during a drag and Escape cancels without saving'
   const initial = await panels(page);
   let saves = 0;
   page.on('request', request => { if (new URL(request.url()).pathname === '/api/session/move') saves++; });
-  const handle = page.locator('[data-toc-move="intro"]');
-  const start = await handle.boundingBox(), sidebar = await page.locator('#session-toc').boundingBox();
+  const item = page.locator('[data-toc="intro"]');
+  const start = await item.boundingBox(), sidebar = await page.locator('#session-toc').boundingBox();
   if (!start || !sidebar) throw new Error('missing sidebar bounds');
   await page.mouse.move(start.x + start.width / 2, start.y + start.height / 2);
   await page.mouse.down();
@@ -130,7 +133,7 @@ test('long contents auto-scroll during a drag and Escape cancels without saving'
 test('touch dragging saves the order, while touch cancellation and dropping outside do not', async ({ page, context, e2eState }) => {
   await openSession(page, e2eState);
   const cdp = await context.newCDPSession(page);
-  const start = await page.locator('[data-toc-move="intro"]').boundingBox();
+  const start = await page.locator('[data-toc="intro"]').boundingBox();
   const end = await page.locator('[data-toc-row="end"]').boundingBox();
   if (!start || !end) throw new Error('missing sidebar bounds');
   const from = { x: start.x + start.width / 2, y: start.y + start.height / 2 };
@@ -145,8 +148,10 @@ test('touch dragging saves the order, while touch cancellation and dropping outs
   await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [to] });
   await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
   await expect.poll(() => panels(page)).toEqual(['analysis', 'chart', 'details', 'end', 'intro']);
-  const moved = await page.locator('[data-toc-move="intro"]').boundingBox();
-  if (!moved) throw new Error('missing moved handle');
+  await page.locator('[data-toc="details"]').tap();
+  await expect(page.locator('[data-toc="details"]')).toHaveClass(/active/);
+  const moved = await page.locator('[data-toc="intro"]').boundingBox();
+  if (!moved) throw new Error('missing moved entry');
   await page.mouse.move(moved.x + moved.width / 2, moved.y + moved.height / 2);
   await page.mouse.down();
   await page.mouse.move(10, 10, { steps: 10 });

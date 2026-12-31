@@ -78,9 +78,11 @@ test('bar values preview, render inside the top edge, and persist', async ({ pag
     const chart = (window as any).Chart.getChart(canvas);
     const ctx = chart.ctx;
     const original = ctx.fillText;
-    const drawn: { text: string; x: number; y: number; color: string }[] = [];
+    const drawn: { text: string; top: number; bottom: number; color: string }[] = [];
     ctx.fillText = function(text: string, x: number, y: number) {
-      drawn.push({ text, x, y, color: String(this.fillStyle) });
+      const { actualBoundingBoxAscent, actualBoundingBoxDescent } = this.measureText(text);
+      drawn.push({ text, top: y - actualBoundingBoxAscent, bottom: y + actualBoundingBoxDescent,
+        color: String(this.fillStyle) });
       return original.apply(this, arguments as any);
     };
     chart.update('none');
@@ -90,9 +92,9 @@ test('bar values preview, render inside the top edge, and persist', async ({ pag
   });
   const high = labels.drawn.filter((label) => label.text === '$100.00').at(-1);
   const low = labels.drawn.filter((label) => label.text === '$50.00').at(-1);
-  expect(high?.y).toBeGreaterThan(labels.top);
+  expect(high!.top - labels.top).toBeCloseTo(5);
   expect(high?.color).toBe('#111111');
-  expect(low?.y).toBeLessThan(labels.lowerTop);
+  expect(labels.lowerTop - low!.bottom).toBeCloseTo(5);
   await settings.getByRole('button', { name: 'Save' }).click();
   await page.reload();
   await panel.getByRole('button', { name: 'Tile settings' }).click();

@@ -224,9 +224,9 @@ section of the contents sidebar. Hidden panels stay hidden across viewers and
 reposts. Restore one from the sidebar, or use
 `muckdb session hide analysis --tile temp --restore` from the CLI.
 
-On wide screens, open **contents** and drag the six-dot handle beside an entry
-to reorder its panel. Focus a handle and press **↑ / ↓** to reorder with the
-keyboard. The saved order updates the main dashboard and other viewers, and
+On wide screens, open **contents** and drag an entry to reorder its panel.
+Focus an entry and press **↑ / ↓** to reorder with the keyboard. Click an
+entry or press **Enter** to jump to its panel. The saved order updates the main dashboard and other viewers, and
 survives reloads. Section headings move individually; hidden panels stay in trash.
 
 Mermaid tiles store authored diagram source directly in the session JSON. Use

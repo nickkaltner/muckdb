@@ -1088,12 +1088,9 @@
   .toc-resizer:hover, .toc-resizer.dragging { background: var(--primary-dim); opacity: 0.5; }
   .toc-head { font-size: 10px; letter-spacing: 0.2em; text-transform: uppercase; color: var(--faint); padding: 0 10px 8px; }
   .toc-row { display: flex; align-items: stretch; position: relative; }
-  .toc-row > [data-toc] { flex: 1; min-width: 0; }
-  .toc-move { flex: none; width: 24px; padding: 0; border: 0; border-radius: 4px; background: none; color: var(--faint); cursor: grab; touch-action: none; }
-  .toc-move:hover, .toc-move:focus-visible { color: var(--primary); background: var(--raised); }
-  .toc-move:focus-visible { outline: 1px solid var(--primary); outline-offset: -1px; }
-  .toc-move:disabled { cursor: wait; opacity: 0.4; }
-  .toc-move svg { width: 12px; height: 16px; vertical-align: middle; pointer-events: none; }
+  .toc-row > [data-toc] { flex: 1; min-width: 0; cursor: grab; touch-action: none; user-select: none; }
+  .toc-row > [data-toc]:focus-visible { outline: 1px solid var(--primary); outline-offset: -1px; }
+  .session-toc[aria-busy="true"] .toc-row > [data-toc] { cursor: wait; }
   .toc-row.drag-source { opacity: 0.45; }
   .toc-row[data-drop]::after { content: ""; position: absolute; left: 0; right: 0; height: 2px; background: var(--primary); pointer-events: none; z-index: 1; }
   .toc-row[data-drop="before"]::after { top: -1px; }
@@ -4724,7 +4721,7 @@
   function tocKind(t) { return t.type === "markdown" ? "md" : t.type === "mermaid" ? "mermaid" : t.type === "mlarchitecture" ? "ML" : t.type === "section" ? "section" : ((t.chart && t.chart.kind) || "table"); }
   function renderToc(tiles, trashed) {
     const el = $("session-toc"); if (!el) return;
-    const focused = document.activeElement?.dataset.tocMove;
+    const focused = el.contains(document.activeElement) ? document.activeElement.dataset.toc : null;
     cancelTocDrag();
     trashed = trashed || [];
     if ((!tiles || !tiles.length) && !trashed.length) { el.innerHTML = ""; if (tocSpyCleanup) tocSpyCleanup(); return; }
@@ -4732,11 +4729,11 @@
       const label = t.title || t.name;
       // Sections render as headers in the contents; other tiles as entries
       // beneath them.
-      const grip = `<button class="toc-move" data-toc-move="${attr(t.name)}" aria-label="Reorder ${attr(label)}" aria-describedby="toc-reorder-help" aria-keyshortcuts="ArrowUp ArrowDown" title="Drag to reorder; or use ↑ / ↓" ${tocMovePending ? "disabled" : ""}><svg viewBox="0 0 12 16" fill="currentColor" aria-hidden="true"><circle cx="4" cy="4" r="1"/><circle cx="8" cy="4" r="1"/><circle cx="4" cy="8" r="1"/><circle cx="8" cy="8" r="1"/><circle cx="4" cy="12" r="1"/><circle cx="8" cy="12" r="1"/></svg></button>`;
+      const controls = `data-toc="${attr(t.name)}" aria-describedby="toc-reorder-help" aria-keyshortcuts="ArrowUp ArrowDown" title="${attr(label)}"`;
       const entry = t.type === "section"
-        ? `<button class="toc-section" data-toc="${attr(t.name)}" title="${attr(label)}">${esc(label)}</button>`
-        : `<button class="toc-item" data-toc="${attr(t.name)}" title="${attr(label)}"><span class="toc-label">${esc(label)}</span><span class="toc-kind">${esc(tocKind(t))}</span></button>`;
-      return `<div class="toc-row${t.type === "section" ? " section-row" : ""}" data-toc-row="${attr(t.name)}">${grip}${entry}</div>`;
+        ? `<button class="toc-section" ${controls}>${esc(label)}</button>`
+        : `<button class="toc-item" ${controls}><span class="toc-label">${esc(label)}</span><span class="toc-kind">${esc(tocKind(t))}</span></button>`;
+      return `<div class="toc-row${t.type === "section" ? " section-row" : ""}" data-toc-row="${attr(t.name)}">${entry}</div>`;
     }).join("");
     // Trashed panels: clicking one restores it to the contents above.
     const trashItems = trashed.length
@@ -4745,8 +4742,8 @@
           return `<button class="toc-item trash" data-restore="${attr(t.name)}" title="Restore this panel"><span class="toc-label">${esc(label)}</span><span class="toc-kind">${esc(tocKind(t))}</span></button>`;
         }).join("")
       : "";
-    el.innerHTML = `<div class="toc-head" title="Drag a handle to reorder panels">contents</div><span id="toc-reorder-help" class="toc-sr">Drag to reorder. Use the up and down arrow keys to move one panel at a time.</span>` + items + trashItems;
-    if (focused) el.querySelector(`[data-toc-move="${cssEsc(focused)}"]`)?.focus({ preventScroll: true });
+    el.innerHTML = `<div class="toc-head" title="Drag entries to reorder panels">contents</div><span id="toc-reorder-help" class="toc-sr">Activate to jump to this panel. Drag or use the up and down arrow keys to reorder.</span>` + items + trashItems;
+    if (focused) el.querySelector(`[data-toc="${cssEsc(focused)}"]`)?.focus({ preventScroll: true });
     setupTocSpy();
   }
   let tocDrag = null, tocMovePending = false;
@@ -4755,7 +4752,7 @@
     if (drag) {
       cancelAnimationFrame(drag.raf);
       drag.row.classList.remove("drag-source");
-      if (drag.handle.hasPointerCapture(drag.pointerId)) drag.handle.releasePointerCapture(drag.pointerId);
+      if (drag.item.hasPointerCapture(drag.pointerId)) drag.item.releasePointerCapture(drag.pointerId);
     }
     document.body.classList.remove("toc-dragging");
     document.querySelectorAll("#session-toc [data-drop]").forEach((row) => row.removeAttribute("data-drop"));
@@ -4794,7 +4791,6 @@
     tocMovePending = true;
     const toc = $("session-toc");
     toc.setAttribute("aria-busy", "true");
-    toc.querySelectorAll("[data-toc-move]").forEach((button) => button.disabled = true);
     try {
       const response = await fetch("/api/session/move", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ session, tile: name, [side]: anchor }) });
       const result = await response.json();
@@ -4809,50 +4805,67 @@
     } finally {
       tocMovePending = false;
       toc.removeAttribute("aria-busy");
-      toc.querySelectorAll("[data-toc-move]").forEach((button) => button.disabled = false);
-      if (state.selSession === session) toc.querySelector(`[data-toc-move="${cssEsc(name)}"]`)?.focus({ preventScroll: true });
+      if (state.selSession === session) toc.querySelector(`[data-toc="${cssEsc(name)}"]`)?.focus({ preventScroll: true });
     }
   }
   (() => {
     const toc = $("session-toc");
-    toc.addEventListener("pointerdown", (event) => {
-      const handle = event.target.closest("[data-toc-move]");
-      if (!handle || tocDrag || tocMovePending || !event.isPrimary || event.button !== 0) return;
-      handle.focus({ preventScroll: true });
-      tocDrag = { handle, row: handle.closest("[data-toc-row]"), pointerId: event.pointerId,
-        startX: event.clientX, startY: event.clientY, x: event.clientX, y: event.clientY, active: false, drop: null, raf: 0 };
-      handle.setPointerCapture(event.pointerId);
+    let suppressDragClick = false;
+    toc.addEventListener("click", (event) => {
+      if (!suppressDragClick || !event.detail || !event.target.closest("[data-toc]")) return;
+      suppressDragClick = false;
       event.preventDefault();
+      event.stopPropagation();
     });
-    toc.addEventListener("pointermove", (event) => {
+    toc.addEventListener("pointerdown", (event) => {
+      if (!event.isPrimary || event.button !== 0) return;
+      suppressDragClick = false;
+      const item = event.target.closest("[data-toc]");
+      if (!item || tocDrag || tocMovePending) return;
+      item.focus({ preventScroll: true });
+      tocDrag = { item, row: item.closest("[data-toc-row]"), pointerId: event.pointerId,
+        startX: event.clientX, startY: event.clientY, x: event.clientX, y: event.clientY, active: false, drop: null, raf: 0 };
+    });
+    document.addEventListener("pointermove", (event) => {
       const drag = tocDrag; if (!drag || drag.pointerId !== event.pointerId) return;
       drag.x = event.clientX; drag.y = event.clientY;
       if (!drag.active && Math.hypot(drag.x - drag.startX, drag.y - drag.startY) >= 5) {
-        drag.active = true; drag.row.classList.add("drag-source");
+        drag.active = true;
+        drag.item.setPointerCapture(event.pointerId);
+        // Pointer capture can deliver a click to the source after a drag.
+        suppressDragClick = true;
+        drag.row.classList.add("drag-source");
         document.body.classList.add("toc-dragging"); scrollTocDrag();
       }
       updateTocDrop();
     });
-    toc.addEventListener("pointerup", (event) => {
+    document.addEventListener("pointerup", (event) => {
       const drag = tocDrag; if (!drag || drag.pointerId !== event.pointerId) return;
       const drop = drag.drop, name = drag.row.dataset.tocRow;
       cancelTocDrag();
       if (drop) void moveTocTile(name, drop.anchor, drop.side);
+      if (!drag.active && event.pointerType === "touch" && drag.item.contains(event.target)) {
+        // A touch gesture may end without a synthesized click.
+        suppressDragClick = true;
+        scrollToPanel(name);
+      }
     });
     const cancelPointer = (event) => { if (tocDrag?.pointerId === event.pointerId) cancelTocDrag(); };
-    toc.addEventListener("pointercancel", cancelPointer);
-    toc.addEventListener("lostpointercapture", cancelPointer);
+    document.addEventListener("pointercancel", cancelPointer);
+    toc.addEventListener("lostpointercapture", (event) => {
+      if (event.target === tocDrag?.item) cancelPointer(event);
+    });
     toc.addEventListener("keydown", (event) => {
-      const handle = event.target.closest("[data-toc-move]");
-      if (!handle) return;
+      const item = event.target.closest("[data-toc]");
+      if (!item) return;
       if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); cancelTocDrag(); return; }
       if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
       event.preventDefault(); event.stopPropagation();
       if (tocMovePending || tocDrag) return;
       const rows = [...toc.querySelectorAll("[data-toc-row]")];
-      const index = rows.indexOf(handle.closest("[data-toc-row]"));
+      const index = rows.indexOf(item.closest("[data-toc-row]"));
       const neighbor = rows[index + (event.key === "ArrowUp" ? -1 : 1)];
-      if (neighbor) void moveTocTile(handle.dataset.tocMove, neighbor.dataset.tocRow, event.key === "ArrowUp" ? "before" : "after");
+      if (neighbor) void moveTocTile(item.dataset.toc, neighbor.dataset.tocRow, event.key === "ArrowUp" ? "before" : "after");
     });
   })();
   function setTocActive(name) {
@@ -9812,8 +9825,8 @@
       ctx.save();
       ctx.font = "600 11px " + (getComputedStyle(document.body).fontFamily || "sans-serif");
       ctx.textAlign = "center";
-      ctx.textBaseline = "middle";
-      const height = 12, gap = 5, placed = [];
+      ctx.textBaseline = "alphabetic";
+      const gap = 5, placed = [];
       for (const meta of chart.getSortedVisibleDatasetMetas()) {
         if (meta.type !== "bar" || chart.$muckFadedDatasets?.[meta.index]) continue;
         const dataset = chart.data.datasets[meta.index];
@@ -9824,19 +9837,23 @@
           const { x, y, base, width } = bar.getProps(["x", "y", "base", "width"]);
           if (![x, y, base, width].every(Number.isFinite) || y < area.top - 1 || y > area.bottom + 1) return;
           const text = String(fmtColNum(opts.db, dataset._muckYColumn, opts.table, value));
-          const textWidth = ctx.measureText(text).width;
+          const { width: textWidth, actualBoundingBoxAscent: ascent,
+            actualBoundingBoxDescent: descent } = ctx.measureText(text);
+          // Measure the gap from the visible glyphs on either side of the bar.
           const positive = y <= base;
-          let labelY = y + (positive ? -1 : 1) * (gap + height / 2);
-          let inside = labelY - height / 2 < area.top || labelY + height / 2 > area.bottom;
-          if (inside && Math.abs(base - y) < height + gap * 2) return;
-          if (inside) labelY = y + (positive ? 1 : -1) * (gap + height / 2);
+          const above = y - gap - descent, below = y + gap + ascent;
+          let labelY = positive ? above : below;
+          const inside = labelY - ascent < area.top || labelY + descent > area.bottom;
+          if (inside && Math.abs(base - y) < ascent + descent + gap * 2) return;
+          if (inside) labelY = positive ? below : above;
           const left = x - textWidth / 2, right = x + textWidth / 2;
+          const top = labelY - ascent, bottom = labelY + descent;
           if (left < area.left || right > area.right || placed.some((r) =>
-            left < r.right + 3 && right > r.left - 3 && labelY - height / 2 < r.bottom && labelY + height / 2 > r.top)) return;
+            left < r.right + 3 && right > r.left - 3 && top < r.bottom && bottom > r.top)) return;
           let color = cssVar("--fg") || "#e8eaec";
           if (inside) {
             const ratio = chart.currentDevicePixelRatio || 1;
-            const sampleY = y + (positive ? 1 : -1) * Math.min(Math.abs(base - y) / 2, gap + height / 2);
+            const sampleY = (top + bottom) / 2;
             const pixel = ctx.getImageData(Math.floor(x * ratio), Math.floor(sampleY * ratio), 1, 1).data;
             const linear = (v) => { v /= 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
             const luminance = 0.2126 * linear(pixel[0]) + 0.7152 * linear(pixel[1]) + 0.0722 * linear(pixel[2]);
@@ -9844,7 +9861,7 @@
           }
           ctx.fillStyle = color;
           ctx.fillText(text, x, labelY);
-          placed.push({ left, right, top: labelY - height / 2, bottom: labelY + height / 2 });
+          placed.push({ left, right, top, bottom });
         });
       }
       ctx.restore();
