@@ -15,6 +15,11 @@ use serde_json::Value;
 
 use crate::{paths, store};
 
+mod tile_content;
+mod tile_data;
+use tile_content::{read_mermaid_source, read_ml_architecture_spec};
+use tile_data::{TileSource, validate_tile};
+
 /// A reference marker drawn on a chart: a horizontal target/threshold line, or a
 /// vertical event line. `value` is a y-number (target/threshold) or an x-position
 /// (event: a timestamp or category); `label` is the optional caption.
@@ -323,54 +328,35 @@ pub struct Chart {
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum Tile {
     Markdown {
-        name: String,
-        #[serde(default)]
-        title: Option<String>,
+        #[serde(flatten)]
+        meta: TileMeta,
         markdown: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         db: Option<String>,
-        /// Hidden in the dashboard's trash (persisted with the session, so it
-        /// follows the dashboard across browsers — restore from the contents).
-        #[serde(default, skip_serializing_if = "is_false")]
-        trashed: bool,
     },
     /// An authored Mermaid document. Unlike a data-backed sequence tile, its
     /// natural representation is structured diagram source, not relational rows.
     Mermaid {
-        name: String,
-        #[serde(default)]
-        title: Option<String>,
+        #[serde(flatten)]
+        meta: TileMeta,
         source: String,
-        #[serde(default)]
-        caption: Option<String>,
-        #[serde(default, skip_serializing_if = "is_false")]
-        trashed: bool,
     },
     /// An authored model architecture: a vertical data path with a repeated
     /// block, optional residuals, and explanatory side modules.
     MlArchitecture {
-        name: String,
-        #[serde(default)]
-        title: Option<String>,
+        #[serde(flatten)]
+        meta: TileMeta,
         spec: Value,
-        #[serde(default)]
-        caption: Option<String>,
-        #[serde(default, skip_serializing_if = "is_false")]
-        trashed: bool,
     },
     /// A heading-only tile that groups the panels after it: renders as a section
     /// divider in the dashboard and as a section header in the contents.
     Section {
-        name: String,
-        #[serde(default)]
-        title: Option<String>,
-        #[serde(default, skip_serializing_if = "is_false")]
-        trashed: bool,
+        #[serde(flatten)]
+        meta: TileMeta,
     },
     View {
-        name: String,
-        #[serde(default)]
-        title: Option<String>,
+        #[serde(flatten)]
+        meta: TileMeta,
         db: String,
         #[serde(default)]
         view: Option<String>,
@@ -379,15 +365,23 @@ pub enum Tile {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         limit: Option<u32>,
         chart: Box<Chart>,
-        #[serde(default)]
-        caption: Option<String>,
         /// Omit this tile when stepping through presentation mode. The normal
         /// dashboard remains unchanged.
         #[serde(default, skip_serializing_if = "is_false")]
         skip_presentation: bool,
-        #[serde(default, skip_serializing_if = "is_false")]
-        trashed: bool,
     },
+}
+
+/// Shared tile fields, flattened into the existing session and archive JSON.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TileMeta {
+    pub name: String,
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub caption: Option<String>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub trashed: bool,
 }
 
 fn is_false(b: &bool) -> bool {
@@ -395,33 +389,31 @@ fn is_false(b: &bool) -> bool {
 }
 
 impl Tile {
-    pub fn name(&self) -> &str {
+    fn meta(&self) -> &TileMeta {
         match self {
-            Tile::Markdown { name, .. }
-            | Tile::Mermaid { name, .. }
-            | Tile::MlArchitecture { name, .. }
-            | Tile::Section { name, .. }
-            | Tile::View { name, .. } => name,
+            Self::Markdown { meta, .. }
+            | Self::Mermaid { meta, .. }
+            | Self::MlArchitecture { meta, .. }
+            | Self::Section { meta }
+            | Self::View { meta, .. } => meta,
         }
     }
 
+    pub fn name(&self) -> &str {
+        &self.meta().name
+    }
+
     pub fn trashed(&self) -> bool {
-        match self {
-            Tile::Markdown { trashed, .. }
-            | Tile::Mermaid { trashed, .. }
-            | Tile::MlArchitecture { trashed, .. }
-            | Tile::Section { trashed, .. }
-            | Tile::View { trashed, .. } => *trashed,
-        }
+        self.meta().trashed
     }
 
     fn set_trashed(&mut self, on: bool) {
         match self {
-            Tile::Markdown { trashed, .. }
-            | Tile::Mermaid { trashed, .. }
-            | Tile::MlArchitecture { trashed, .. }
-            | Tile::Section { trashed, .. }
-            | Tile::View { trashed, .. } => *trashed = on,
+            Self::Markdown { meta, .. }
+            | Self::Mermaid { meta, .. }
+            | Self::MlArchitecture { meta, .. }
+            | Self::Section { meta }
+            | Self::View { meta, .. } => meta.trashed = on,
         }
     }
 }
@@ -825,6 +817,7 @@ pub fn set_tile_trashed(id: &str, tile: &str, on: bool) -> Result<bool> {
 /// Replace an authored Mermaid tile's source from the web editor. The session
 /// lock keeps browser saves and simultaneous CLI writes from losing each other.
 pub fn set_mermaid_source(id: &str, tile: &str, source: String) -> Result<bool> {
+    tile_content::validate_mermaid_source(&source)?;
     let _lock = lock_session(id)?;
     let Some(mut s) = load(id)? else {
         return Ok(false);
@@ -1163,465 +1156,6 @@ fn parse_columns(raw: Option<&str>) -> Vec<String> {
 }
 
 /// Levenshtein distance, for "did you mean" suggestions on typo'd names.
-fn edit_distance(a: &str, b: &str) -> usize {
-    let a: Vec<char> = a.chars().collect();
-    let b: Vec<char> = b.chars().collect();
-    let mut prev: Vec<usize> = (0..=b.len()).collect();
-    for (i, ca) in a.iter().enumerate() {
-        let mut cur = vec![i + 1];
-        for (j, cb) in b.iter().enumerate() {
-            let sub = prev[j] + usize::from(ca != cb);
-            cur.push(sub.min(prev[j + 1] + 1).min(cur[j] + 1));
-        }
-        prev = cur;
-    }
-    prev[b.len()]
-}
-
-/// The closest of `options` to `target` (case-insensitive, distance ≤ 2).
-fn closest<'a>(target: &str, options: impl Iterator<Item = &'a str>) -> Option<&'a str> {
-    options
-        .map(|o| (edit_distance(&target.to_lowercase(), &o.to_lowercase()), o))
-        .filter(|(d, _)| *d <= 2)
-        .min_by_key(|(d, _)| *d)
-        .map(|(_, o)| o)
-}
-
-/// Validate a data tile against its database before saving, so a typo'd view
-/// or column fails loudly at post time instead of rendering an empty panel.
-/// A db that exists but can't be queried right now (e.g. lock-held) only
-/// warns — a busy database shouldn't block a dashboard update.
-/// True for paths that get cleaned out from under a dashboard (system temp
-/// dirs, agent session scratchpads) — a tile that references one will show
-/// "database does not exist" as soon as the dir is reaped.
-fn is_volatile_path(db: &str) -> bool {
-    let temp = std::env::temp_dir().display().to_string();
-    db.starts_with(&temp) || db.starts_with("/tmp/") || db.starts_with("/var/tmp/")
-}
-
-fn validate_tile(db: &str, view: Option<&str>, sql: Option<&str>, chart: &Chart) -> Result<()> {
-    if !std::path::Path::new(db).exists() {
-        bail!("database not found: {db}");
-    }
-    if is_volatile_path(db) {
-        eprintln!(
-            "warning: --db {db} lives in a temp directory — the dashboard will break when it's \
-             cleaned. Keep session databases somewhere durable (e.g. the project dir or \
-             ~/.local/share/muckdb/data/)."
-        );
-    }
-    // Resolve the columns the tile will plot.
-    let described = match view {
-        Some(v) => {
-            crate::introspect::query_json(db, &format!("DESCRIBE \"{}\"", v.replace('"', "\"\"")))
-        }
-        None => {
-            let q = sql.unwrap_or("").trim().trim_end_matches(';');
-            crate::introspect::query_json(db, &format!("DESCRIBE {q}"))
-        }
-    };
-    let rows = match described {
-        Ok(rows) => rows,
-        Err(e) => {
-            // Distinguish "the relation/SQL is wrong" from "the db is unreadable".
-            match crate::introspect::list_tables(db) {
-                Err(_) => {
-                    eprintln!("warning: could not validate tile ({e:#}); posting anyway");
-                    return Ok(());
-                }
-                Ok(rels) => {
-                    if let Some(v) = view {
-                        let names: Vec<String> = rels.iter().map(|r| r.name.clone()).collect();
-                        let hint = closest(v, names.iter().map(String::as_str))
-                            .map(|c| format!(" — did you mean '{c}'?"))
-                            .unwrap_or_default();
-                        bail!(
-                            "view '{v}' not found in {db}{hint}\navailable: {}\n(use --no-validate to skip this check)",
-                            names.join(", ")
-                        );
-                    }
-                    bail!("--sql failed to parse: {e:#}\n(use --no-validate to skip this check)");
-                }
-            }
-        }
-    };
-    let cols: Vec<String> = rows
-        .iter()
-        .filter_map(|r| {
-            r.get("column_name")
-                .and_then(Value::as_str)
-                .map(str::to_string)
-        })
-        .collect();
-    let check = |what: &str, c: &str| -> Result<()> {
-        if !cols.iter().any(|x| x == c) {
-            let hint = closest(c, cols.iter().map(String::as_str))
-                .map(|m| format!(" — did you mean '{m}'?"))
-                .unwrap_or_default();
-            bail!(
-                "{what} '{c}' is not a column of the tile's data{hint}\ncolumns: {}\n(use --no-validate to skip this check)",
-                cols.join(", ")
-            );
-        }
-        Ok(())
-    };
-    if let Some(x) = &chart.x {
-        check("--x", x)?;
-    }
-    for y in &chart.y {
-        check("--y", y)?;
-    }
-    for (flag, columns) in [
-        ("--accent-max", &chart.accent_max),
-        ("--accent-min", &chart.accent_min),
-    ] {
-        if !columns.is_empty() && chart.kind != "table" {
-            bail!("{flag} is only supported with --chart table");
-        }
-        for column in columns {
-            check(flag, column)?;
-            let ty = rows
-                .iter()
-                .find(|r| r.get("column_name").and_then(Value::as_str) == Some(column))
-                .and_then(|r| r.get("column_type").and_then(Value::as_str))
-                .unwrap_or("")
-                .to_ascii_uppercase();
-            if !crate::introspect::is_numeric(&ty) {
-                bail!("{flag} column '{column}' must be numeric (got {ty})");
-            }
-        }
-    }
-    if let Some(v) = &chart.value {
-        check("--value", v)?;
-    }
-    if let Some(d) = &chart.desc {
-        check("--desc", d)?;
-    }
-    if let Some(l) = &chart.lat {
-        check("--lat", l)?;
-    }
-    if let Some(l) = &chart.lon {
-        check("--lon", l)?;
-    }
-    if let Some(l) = &chart.label {
-        check("--label", l)?;
-    }
-    for (flag, col) in [
-        ("--from-lat", &chart.from_lat),
-        ("--from-lon", &chart.from_lon),
-        ("--to-lat", &chart.to_lat),
-        ("--to-lon", &chart.to_lon),
-        ("--from-label", &chart.from_label),
-        ("--to-label", &chart.to_label),
-    ] {
-        if let Some(c) = col {
-            check(flag, c)?;
-        }
-    }
-    if chart.kind == "todo" {
-        if view.is_none() || sql.is_some() {
-            bail!("todo tiles require an updateable --view table (inline --sql is read-only)");
-        }
-        for required in [
-            "item_description",
-            "full_description",
-            "status",
-            "completed_at",
-        ] {
-            check("todo column", required)?;
-        }
-    }
-    if let Some([lower, upper]) = &chart.band {
-        check("--band", lower)?;
-        check("--band", upper)?;
-        if chart.kind != "line" {
-            bail!("--band is only supported with --chart line");
-        }
-    }
-    if chart.kind == "map" {
-        // A map needs latitude and longitude: explicit --lat/--lon, else a
-        // column named lat/latitude and lon/lng/long/longitude (case-insensitive).
-        let auto = |explicit: &Option<String>, cands: &[&str]| -> bool {
-            explicit.is_some()
-                || cols
-                    .iter()
-                    .any(|c| cands.iter().any(|n| c.eq_ignore_ascii_case(n)))
-        };
-        let has_points = auto(&chart.lat, &["lat", "latitude"])
-            && auto(&chart.lon, &["lon", "lng", "long", "longitude"]);
-        // A connections map instead takes four endpoint columns.
-        let has_conns = auto(&chart.from_lat, &["from_lat", "src_lat", "origin_lat"])
-            && auto(&chart.from_lon, &["from_lon", "src_lon", "origin_lon"])
-            && auto(&chart.to_lat, &["to_lat", "dst_lat", "dest_lat"])
-            && auto(&chart.to_lon, &["to_lon", "dst_lon", "dest_lon"]);
-        if !has_points && !has_conns {
-            bail!(
-                "--chart map needs point columns (--lat COL --lon COL, or lat/latitude & lon/lng/longitude) or connection columns (--from-lat --from-lon --to-lat --to-lon)\ncolumns: {}",
-                cols.join(", ")
-            );
-        }
-    }
-    if chart.kind == "heatmap" && (chart.x.is_none() || chart.y.is_empty()) {
-        bail!("--chart heatmap needs --x and --y (the two axes; --value for the cell value)");
-    }
-    if chart.kind == "box" && (chart.x.is_none() || chart.y.len() != 5) {
-        bail!(
-            "--chart box needs --x (the box label) and --y with exactly five columns, in order: min,q1,median,q3,max (aggregate in the view, e.g. min(v), quantile_cont(v,0.25), median(v), quantile_cont(v,0.75), max(v))"
-        );
-    }
-    if chart.kind == "probability" && (chart.x.is_none() || chart.y.len() != 1) {
-        bail!(
-            "--chart probability needs --x (the distribution label) and exactly one observed-value column in --y (one row per observation)"
-        );
-    }
-    if chart.kind == "quadrant" {
-        let x = chart
-            .x
-            .as_deref()
-            .context("--chart quadrant needs --x <column> (effort, from -1 to 1)")?;
-        check("--x", x)?;
-        if chart.y.len() != 1 {
-            bail!("--chart quadrant needs exactly one --y <column> (impact, from -1 to 1)");
-        }
-        chart
-            .label
-            .as_deref()
-            .context("--chart quadrant needs --label <column> (the item label)")?;
-        // (--label column existence is validated generically above.)
-        for (flag, name) in [("--x", x), ("--y", chart.y[0].as_str())] {
-            let ty = rows
-                .iter()
-                .find(|r| r.get("column_name").and_then(Value::as_str) == Some(name))
-                .and_then(|r| r.get("column_type").and_then(Value::as_str))
-                .unwrap_or("")
-                .to_ascii_uppercase();
-            let numeric = [
-                "INT", "DEC", "DOUBLE", "FLOAT", "REAL", "HUGEINT", "NUMERIC", "BIGINT",
-            ]
-            .iter()
-            .any(|needle| ty.contains(needle));
-            if !numeric {
-                bail!("--chart quadrant: {flag} ({name}: {ty}) must be numeric");
-            }
-        }
-    }
-    if chart.kind == "timeline" {
-        // Core columns must be named and must exist.
-        let lane = chart
-            .lane
-            .as_deref()
-            .context("--chart timeline needs --lane <column> (the row / resource label)")?;
-        check("--lane", lane)?;
-        chart
-            .label
-            .as_deref()
-            .context("--chart timeline needs --label <column> (the bar text)")?;
-        // (--label column existence is validated generically above.)
-        let start = chart
-            .start
-            .as_deref()
-            .context("--chart timeline needs --start <column>")?;
-        check("--start", start)?;
-        match (&chart.end, &chart.duration) {
-            (Some(_), Some(_)) => {
-                bail!("--chart timeline takes either --end or --duration, not both")
-            }
-            (None, None) => bail!(
-                "--chart timeline needs --end <column> or --duration <column> (numeric seconds)"
-            ),
-            (Some(e), None) => check("--end", e)?,
-            (None, Some(d)) => check("--duration", d)?,
-        }
-        for (flag, col) in [
-            ("--color", &chart.color),
-            ("--id", &chart.id),
-            ("--depends-on", &chart.depends_on),
-        ] {
-            if let Some(c) = col {
-                check(flag, c)?;
-            }
-        }
-        // Start and end must agree on type: both numeric (relative seconds) or
-        // both temporal (timestamps/dates). A mismatch is almost always a bug.
-        let col_type = |name: &str| -> Option<String> {
-            rows.iter().find_map(|r| {
-                let cn = r.get("column_name").and_then(Value::as_str)?;
-                if cn == name {
-                    r.get("column_type")
-                        .and_then(Value::as_str)
-                        .map(str::to_ascii_uppercase)
-                } else {
-                    None
-                }
-            })
-        };
-        let is_temporal =
-            |t: &str| t.contains("TIMESTAMP") || t.contains("DATE") || t.contains("TIME");
-        let is_numeric = |t: &str| {
-            [
-                "INT", "DEC", "DOUBLE", "FLOAT", "REAL", "HUGEINT", "NUMERIC", "BIGINT",
-            ]
-            .iter()
-            .any(|k| t.contains(k))
-        };
-        if let Some(end) = chart.end.as_deref()
-            && let (Some(st), Some(et)) = (col_type(start), col_type(end))
-        {
-            let st_temporal = is_temporal(&st) && !is_numeric(&st);
-            let et_temporal = is_temporal(&et) && !is_numeric(&et);
-            if st_temporal != et_temporal {
-                bail!(
-                    "--chart timeline: --start ({start}: {st}) and --end ({end}: {et}) must both be \
-                     numeric (relative seconds) or both be timestamps"
-                );
-            }
-        }
-        // --duration is numeric seconds — a temporal column would silently render
-        // every bar empty (Number(timestamp) is NaN), so reject it up front.
-        if let Some(dur) = chart.duration.as_deref()
-            && let Some(dt) = col_type(dur)
-            && is_temporal(&dt)
-            && !is_numeric(&dt)
-        {
-            bail!(
-                "--chart timeline: --duration ({dur}: {dt}) must be numeric seconds, not a timestamp"
-            );
-        }
-    }
-    if chart.kind == "incident" {
-        chart
-            .label
-            .as_deref()
-            .context("--chart incident needs --label <column> (the event name)")?;
-        let start = chart
-            .start
-            .as_deref()
-            .context("--chart incident needs --start <column> (the event time)")?;
-        check("--start", start)?;
-        for (flag, col) in [("--color", &chart.color), ("--id", &chart.id)] {
-            if let Some(c) = col {
-                check(flag, c)?;
-            }
-        }
-    }
-    if chart.kind == "sequence" {
-        // One row per message: --from, --to and --label (the message text) are
-        // required; every optional column flag must exist if named.
-        let from = chart
-            .from_participant
-            .as_deref()
-            .context("--chart sequence needs --from <column> (the source participant)")?;
-        check("--from", from)?;
-        let to = chart
-            .to_participant
-            .as_deref()
-            .context("--chart sequence needs --to <column> (the destination participant)")?;
-        check("--to", to)?;
-        chart
-            .label
-            .as_deref()
-            .context("--chart sequence needs --label <column> (the message text)")?;
-        // (--label column existence is validated generically above.)
-        for (flag, col) in [
-            ("--message-type", &chart.message_type),
-            ("--from-type", &chart.from_type),
-            ("--to-type", &chart.to_type),
-            ("--group", &chart.group),
-            ("--group-branch", &chart.group_branch),
-        ] {
-            if let Some(c) = col {
-                check(flag, c)?;
-            }
-        }
-    }
-    if chart.kind == "flame" {
-        let stack = chart.stack.as_deref().context(
-            "--chart flame needs --stack <column> (a ';'-separated stack, root first, or a LIST column)",
-        )?;
-        check("--stack", stack)?;
-        let col_type = |name: &str| {
-            rows.iter()
-                .find(|r| r.get("column_name").and_then(Value::as_str) == Some(name))
-                .and_then(|r| r.get("column_type").and_then(Value::as_str))
-                .unwrap_or("")
-                .to_ascii_uppercase()
-        };
-        let st = col_type(stack);
-        if !matches!(st.as_str(), "VARCHAR" | "TEXT" | "VARCHAR[]" | "TEXT[]") {
-            bail!(
-                "--chart flame: --stack ({stack}: {st}) must be a ';'-separated VARCHAR or a VARCHAR[] list"
-            );
-        }
-        if let Some(v) = chart.value.as_deref() {
-            let vt = col_type(v);
-            if !crate::introspect::is_numeric(&vt) {
-                bail!(
-                    "--chart flame: --value ({v}: {vt}) must be numeric (the sample count/weight)"
-                );
-            }
-        }
-        if let Some(value) = chart.direction.as_deref()
-            && !matches!(value, "up" | "down")
-        {
-            bail!(
-                "--chart flame: --direction must be 'up' (flame) or 'down' (icicle), got '{value}'"
-            );
-        }
-    }
-    if chart.kind == "topology" {
-        let from = chart
-            .from_participant
-            .as_deref()
-            .context("--chart topology needs --from <column> (the source node id)")?;
-        check("--from", from)?;
-        if let Some(to) = chart.to_participant.as_deref() {
-            check("--to", to)?;
-        }
-        for (flag, col) in [
-            ("--from-type", &chart.from_type),
-            ("--to-type", &chart.to_type),
-            ("--from-port", &chart.from_port),
-            ("--to-port", &chart.to_port),
-            ("--color", &chart.color),
-        ] {
-            if let Some(c) = col {
-                check(flag, c)?;
-            }
-        }
-        for (flag, columns) in [
-            ("--from-within", &chart.from_within),
-            ("--to-within", &chart.to_within),
-            ("--from-mark", &chart.from_marks),
-            ("--to-mark", &chart.to_marks),
-        ] {
-            for column in columns {
-                check(flag, column)?;
-            }
-        }
-        if chart.to_participant.is_none()
-            && (chart.label.is_some() || chart.to_port.is_some() || chart.to_type.is_some())
-        {
-            bail!("--chart topology needs --to when connection or destination fields are used");
-        }
-        if let Some(value) = chart.direction.as_deref()
-            && !matches!(value, "right" | "down")
-        {
-            bail!("--direction must be 'right' or 'down' (got '{value}')");
-        }
-        if let Some(value) = chart.routing.as_deref()
-            && !matches!(value, "orthogonal" | "metro")
-        {
-            bail!("--routing must be 'orthogonal' or 'metro' (got '{value}')");
-        }
-        if let Some(value) = chart.spacing.as_deref()
-            && !matches!(value, "compact" | "comfortable")
-        {
-            bail!("--spacing must be 'compact' or 'comfortable' (got '{value}')");
-        }
-    }
-    Ok(())
-}
-
 /// Return the neutral session-link flag, falling back to the legacy alias.
 /// An explicit `--agent-session` wins when both are supplied.
 fn agent_session_arg(args: &Args) -> Option<&str> {
@@ -1661,87 +1195,6 @@ fn read_md(value: &str) -> Result<String> {
         }
         Ok(out)
     }
-}
-
-fn read_mermaid_source(value: &str, inline: bool) -> Result<String> {
-    let source = if inline || value == "-" {
-        read_md(value)?
-    } else {
-        fs::read_to_string(value).with_context(|| format!("reading Mermaid source {value:?}"))?
-    };
-    if source.trim().is_empty() {
-        bail!("Mermaid source must not be empty");
-    }
-    Ok(source)
-}
-
-fn read_ml_architecture_spec(value: &str, inline: bool) -> Result<Value> {
-    let source = if inline || value == "-" {
-        read_md(value)?
-    } else {
-        fs::read_to_string(value)
-            .with_context(|| format!("reading ML architecture spec {value:?}"))?
-    };
-    let spec: Value = serde_json::from_str(&source).context("ML architecture spec must be JSON")?;
-    let obj = spec
-        .as_object()
-        .context("ML architecture spec must be an object")?;
-    let required_text = |value: &Value, field: &str| -> Result<()> {
-        if value
-            .get(field)
-            .and_then(Value::as_str)
-            .is_some_and(|s| !s.trim().is_empty())
-        {
-            Ok(())
-        } else {
-            bail!("ML architecture needs nonempty '{field}'")
-        }
-    };
-    required_text(&spec, "model")?;
-    required_text(&spec, "input")?;
-    required_text(&spec, "output")?;
-    let stack = obj.get("stack").context("ML architecture needs 'stack'")?;
-    let repeat = stack.get("repeat").and_then(Value::as_u64).unwrap_or(0);
-    if repeat == 0 || repeat > 10000 {
-        bail!("ML architecture stack.repeat must be between 1 and 10000");
-    }
-    let steps = stack
-        .get("steps")
-        .and_then(Value::as_array)
-        .context("ML architecture stack.steps must be an array")?;
-    if steps.is_empty() || steps.len() > 12 {
-        bail!("ML architecture stack.steps must contain 1 to 12 stages");
-    }
-    for (i, step) in steps.iter().enumerate() {
-        required_text(step, "label").with_context(|| format!("stack.steps[{i}]"))?;
-        if let Some(kind) = step.get("kind").and_then(Value::as_str)
-            && !matches!(kind, "attention" | "feedforward" | "moe" | "norm" | "other")
-        {
-            bail!("stack.steps[{i}].kind must be attention, feedforward, moe, norm, or other");
-        }
-    }
-    if let Some(modules) = obj.get("modules") {
-        let modules = modules
-            .as_array()
-            .context("ML architecture modules must be an array")?;
-        if modules.len() > 3 {
-            bail!("ML architecture supports at most 3 side modules");
-        }
-        for (i, module) in modules.iter().enumerate() {
-            required_text(module, "title").with_context(|| format!("modules[{i}]"))?;
-            let stages = module
-                .get("stages")
-                .and_then(Value::as_array)
-                .context("ML architecture module.stages must be an array")?;
-            if stages.is_empty()
-                || stages.len() > 6
-                || stages.iter().any(|s| s.as_str().is_none_or(str::is_empty))
-            {
-                bail!("ML architecture modules[{i}].stages must contain 1 to 6 nonempty strings");
-            }
-        }
-    }
-    Ok(spec)
 }
 
 /// Entry point for `muckdb session <action> ...`.
@@ -1826,21 +1279,16 @@ pub fn cli(args: &[String]) -> Result<i32> {
                     .or(p.get("markdown"))
                     .context("--md <text|-> required")?,
             )?;
-            let has_live_dynamic = md.split("```").step_by(2).any(|prose| {
-                prose
-                    .split('`')
-                    .step_by(2)
-                    .any(|text| text.contains("{{sql:") || text.contains("{{image:"))
-            });
-            if has_live_dynamic && p.get("db").is_none() {
-                bail!("markdown SQL/image expressions require --db <path>");
-            }
+            tile_content::validate_markdown(&md, p.get("db").is_some())?;
             let tile = Tile::Markdown {
-                name: p.get("name").unwrap_or("note").to_string(),
-                title: p.get("title").map(str::to_string),
+                meta: TileMeta {
+                    name: p.get("name").unwrap_or("note").to_string(),
+                    title: p.get("title").map(str::to_string),
+                    caption: None,
+                    trashed: false,
+                },
                 markdown: md,
                 db: p.get("db").map(crate::paths::resolve_db_path).transpose()?,
-                trashed: false,
             };
             let mut s = load_or_new(&id, None)?;
             upsert_tile(&mut s, tile);
@@ -1866,11 +1314,13 @@ pub fn cli(args: &[String]) -> Result<i32> {
             };
             let tile_name = p.get("name").context("--name <tile> required")?.to_string();
             let tile = Tile::Mermaid {
-                name: tile_name.clone(),
-                title: p.get("title").map(str::to_string),
+                meta: TileMeta {
+                    name: tile_name.clone(),
+                    title: p.get("title").map(str::to_string),
+                    caption: p.get("caption").map(str::to_string),
+                    trashed: false,
+                },
                 source: read_mermaid_source(raw, inline)?,
-                caption: p.get("caption").map(str::to_string),
-                trashed: false,
             };
             let mut s = load_or_new(&id, None)?;
             upsert_tile(&mut s, tile);
@@ -1893,11 +1343,13 @@ pub fn cli(args: &[String]) -> Result<i32> {
             };
             let tile_name = p.get("name").context("--name <tile> required")?.to_string();
             let tile = Tile::MlArchitecture {
-                name: tile_name.clone(),
-                title: p.get("title").map(str::to_string),
+                meta: TileMeta {
+                    name: tile_name.clone(),
+                    title: p.get("title").map(str::to_string),
+                    caption: p.get("caption").map(str::to_string),
+                    trashed: false,
+                },
                 spec: read_ml_architecture_spec(raw, inline)?,
-                caption: p.get("caption").map(str::to_string),
-                trashed: false,
             };
             let mut s = load_or_new(&id, None)?;
             upsert_tile(&mut s, tile);
@@ -1912,9 +1364,12 @@ pub fn cli(args: &[String]) -> Result<i32> {
             let _lock = lock_session(&id)?;
             let tile_name = p.get("name").context("--name <tile> required")?.to_string();
             let tile = Tile::Section {
-                name: tile_name.clone(),
-                title: p.get("title").map(str::to_string),
-                trashed: false,
+                meta: TileMeta {
+                    name: tile_name.clone(),
+                    title: p.get("title").map(str::to_string),
+                    caption: None,
+                    trashed: false,
+                },
             };
             let mut s = load_or_new(&id, None)?;
             upsert_tile(&mut s, tile);
@@ -1991,16 +1446,7 @@ pub fn cli(args: &[String]) -> Result<i32> {
             let db = crate::paths::resolve_db_path(p.get("db").context("--db <path> required")?)?;
             let view = p.get("view").map(str::to_string);
             let sql = p.get("sql").map(str::to_string);
-            if view.is_some() == sql.is_some() {
-                bail!("a data tile needs exactly one of --view <name> or --sql <query>");
-            }
-            if view
-                .as_deref()
-                .or(sql.as_deref())
-                .is_some_and(|source| source.trim().is_empty())
-            {
-                bail!("--view and --sql require a nonempty source");
-            }
+            TileSource::from_fields(view.as_deref(), sql.as_deref())?;
             let _lock = lock_session(&id)?;
             let mut s = load_or_new(&id, None)?;
             let y = p
@@ -2032,7 +1478,7 @@ pub fn cli(args: &[String]) -> Result<i32> {
                 None
             };
             let prior_y_range = s.tiles.iter().find_map(|tile| match tile {
-                Tile::View { name, chart, .. } if name == &tile_name => chart.y_range.clone(),
+                Tile::View { chart, .. } if tile.name() == tile_name => chart.y_range.clone(),
                 _ => None,
             });
             let prior_skip_presentation = s
@@ -2040,10 +1486,8 @@ pub fn cli(args: &[String]) -> Result<i32> {
                 .iter()
                 .find_map(|tile| match tile {
                     Tile::View {
-                        name,
-                        skip_presentation,
-                        ..
-                    } if name == &tile_name => Some(*skip_presentation),
+                        skip_presentation, ..
+                    } if tile.name() == tile_name => Some(*skip_presentation),
                     _ => None,
                 })
                 .unwrap_or(false);
@@ -2053,8 +1497,12 @@ pub fn cli(args: &[String]) -> Result<i32> {
                 Some(value) => bail!("--y-range must be 'tight' (got '{value}')"),
             };
             let tile = Tile::View {
-                name: tile_name.clone(),
-                title: p.get("title").map(str::to_string),
+                meta: TileMeta {
+                    name: tile_name.clone(),
+                    title: p.get("title").map(str::to_string),
+                    caption: p.get("caption").map(str::to_string),
+                    trashed: false,
+                },
                 db,
                 view,
                 sql,
@@ -2121,7 +1569,6 @@ pub fn cli(args: &[String]) -> Result<i32> {
                     spacing: p.get("spacing").map(str::to_string),
                     stack: p.get("stack").map(str::to_string),
                 }),
-                caption: p.get("caption").map(str::to_string),
                 skip_presentation: if p.get("include-presentation").is_some() {
                     false
                 } else if p.get("skip-presentation").is_some() {
@@ -2129,7 +1576,6 @@ pub fn cli(args: &[String]) -> Result<i32> {
                 } else {
                     prior_skip_presentation
                 },
-                trashed: false,
             };
             if p.get("no-validate").is_none()
                 && let Tile::View {
@@ -2140,7 +1586,11 @@ pub fn cli(args: &[String]) -> Result<i32> {
                     ..
                 } = &tile
             {
-                validate_tile(db, view.as_deref(), sql.as_deref(), chart)?;
+                validate_tile(
+                    db,
+                    TileSource::from_fields(view.as_deref(), sql.as_deref())?,
+                    chart,
+                )?;
             }
             upsert_tile(&mut s, tile);
             save(&s)?;
@@ -2297,6 +1747,7 @@ pub fn cli(args: &[String]) -> Result<i32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tile_data::{closest, is_volatile_path};
 
     fn s(v: &str) -> String {
         v.to_string()
@@ -2323,29 +1774,56 @@ mod tests {
     }
 
     #[test]
+    fn legacy_tiles_keep_their_flat_metadata() {
+        let tiles = serde_json::json!([
+            {"type":"markdown","name":"intro","markdown":"Hello"},
+            {"type":"mermaid","name":"diagram","title":"Diagram","source":"flowchart TD","caption":"A diagram","trashed":true},
+            {"type":"mlarchitecture","name":"model","spec":{}},
+            {"type":"section","name":"examples","title":"Examples"},
+            {"type":"view","name":"chart","db":"data.duckdb","view":"items","chart":{"kind":"bar"}}
+        ]);
+        let parsed: Vec<Tile> = serde_json::from_value(tiles.clone()).unwrap();
+        assert_eq!(parsed[1].name(), "diagram");
+        assert!(parsed[1].trashed());
+        let encoded = serde_json::to_value(parsed).unwrap();
+        for (original, saved) in tiles
+            .as_array()
+            .unwrap()
+            .iter()
+            .zip(encoded.as_array().unwrap())
+        {
+            assert_eq!(saved["type"], original["type"]);
+            assert_eq!(saved["name"], original["name"]);
+            assert_eq!(saved["title"], original["title"]);
+            assert_eq!(saved["caption"], original["caption"]);
+            assert_eq!(saved["trashed"], original["trashed"]);
+            assert!(saved.get("meta").is_none());
+        }
+    }
+
+    #[test]
     fn mermaid_tile_serde_roundtrips_authored_source() {
         let tile = Tile::Mermaid {
-            name: "architecture".into(),
-            title: Some("Service tree".into()),
+            meta: TileMeta {
+                name: "architecture".into(),
+                title: Some("Service tree".into()),
+                caption: Some("Authored rather than queried.".into()),
+                trashed: false,
+            },
             source: "flowchart TD\n  API --> DB".into(),
-            caption: Some("Authored rather than queried.".into()),
-            trashed: false,
         };
         let json = serde_json::to_string(&tile).unwrap();
         assert!(json.contains("\"type\":\"mermaid\""));
         let back: Tile = serde_json::from_str(&json).unwrap();
-        let Tile::Mermaid {
-            name,
-            source,
-            caption,
-            ..
-        } = back
-        else {
+        let Tile::Mermaid { meta, source } = back else {
             panic!("expected Mermaid tile");
         };
-        assert_eq!(name, "architecture");
+        assert_eq!(meta.name, "architecture");
         assert!(source.contains("API --> DB"));
-        assert_eq!(caption.as_deref(), Some("Authored rather than queried."));
+        assert_eq!(
+            meta.caption.as_deref(),
+            Some("Authored rather than queried.")
+        );
     }
 
     #[test]
@@ -2356,11 +1834,13 @@ mod tests {
         )
         .unwrap();
         let tile = Tile::MlArchitecture {
-            name: "qwen".into(),
-            title: Some("Qwen3 8B".into()),
+            meta: TileMeta {
+                name: "qwen".into(),
+                title: Some("Qwen3 8B".into()),
+                caption: None,
+                trashed: false,
+            },
             spec,
-            caption: None,
-            trashed: false,
         };
         let json = serde_json::to_string(&tile).unwrap();
         let back: Tile = serde_json::from_str(&json).unwrap();
@@ -2927,25 +2407,25 @@ mod tests {
             dbs,
             "CREATE TABLE scores AS SELECT 12.5::DECIMAL(8,2) revenue, 8::INTEGER latency, 'east' region, [1,2] sizes",
         );
-        assert!(validate_tile(dbs, Some("scores"), None, &chart).is_ok());
+        assert!(validate_tile(dbs, TileSource::Relation("scores"), &chart).is_ok());
         let mut invalid = chart.clone();
         invalid.accent_max = vec!["regoin".into()];
         assert!(
-            validate_tile(dbs, Some("scores"), None, &invalid)
+            validate_tile(dbs, TileSource::Relation("scores"), &invalid)
                 .unwrap_err()
                 .to_string()
                 .contains("did you mean 'region'")
         );
         invalid.accent_max = vec!["region".into()];
         assert!(
-            validate_tile(dbs, Some("scores"), None, &invalid)
+            validate_tile(dbs, TileSource::Relation("scores"), &invalid)
                 .unwrap_err()
                 .to_string()
                 .contains("must be numeric")
         );
         invalid.accent_max = vec!["sizes".into()];
         assert!(
-            validate_tile(dbs, Some("scores"), None, &invalid)
+            validate_tile(dbs, TileSource::Relation("scores"), &invalid)
                 .unwrap_err()
                 .to_string()
                 .contains("must be numeric")
@@ -2953,7 +2433,7 @@ mod tests {
         invalid.accent_max = vec!["revenue".into()];
         invalid.kind = "bar".into();
         assert!(
-            validate_tile(dbs, Some("scores"), None, &invalid)
+            validate_tile(dbs, TileSource::Relation("scores"), &invalid)
                 .unwrap_err()
                 .to_string()
                 .contains("only supported with --chart table")
@@ -2978,7 +2458,7 @@ mod tests {
              0.0 AS t0, 10.0 AS t1, 'ok' AS status, 'a' AS sid, NULL AS pids, \
              TIMESTAMP '2026-01-01' AS ts",
         );
-        let mk = |chart: Chart| validate_tile(dbs, Some("spans"), None, &chart);
+        let mk = |chart: Chart| validate_tile(dbs, TileSource::Relation("spans"), &chart);
         let base = || Chart {
             kind: "timeline".into(),
             x: None,
@@ -3076,7 +2556,7 @@ mod tests {
             "CREATE TABLE prof AS SELECT 'main;parse;lex' AS stack, ['main','parse'] AS frames, \
              12 AS samples, 'x' AS label, [1,2] AS numeric_frames, [['main']] AS nested_frames",
         );
-        let mk = |chart: Chart| validate_tile(dbs, Some("prof"), None, &chart);
+        let mk = |chart: Chart| validate_tile(dbs, TileSource::Relation("prof"), &chart);
         assert!(mk(base.clone()).is_ok());
         // A LIST --stack is accepted.
         let mut c = base.clone();
@@ -3125,7 +2605,7 @@ mod tests {
              'POST /login' AS msg, 'sync' AS mtype, 'actor' AS st, 'database' AS dt, \
              'loop:retry' AS grp, 'ok' AS branch, 0.1 AS effort, 0.9 AS impact",
         );
-        let mk = |chart: Chart| validate_tile(dbs, Some("calls"), None, &chart);
+        let mk = |chart: Chart| validate_tile(dbs, TileSource::Relation("calls"), &chart);
         let base = || Chart {
             kind: "sequence".into(),
             x: None,
@@ -3261,12 +2741,18 @@ mod tests {
             }
             serde_json::from_value::<Chart>(value).unwrap()
         };
-        assert!(validate_tile(dbs, Some("links"), None, &chart(serde_json::json!({}))).is_ok());
         assert!(
             validate_tile(
                 dbs,
-                Some("links"),
-                None,
+                TileSource::Relation("links"),
+                &chart(serde_json::json!({}))
+            )
+            .is_ok()
+        );
+        assert!(
+            validate_tile(
+                dbs,
+                TileSource::Relation("links"),
                 &chart(serde_json::json!({"direction": "radial"}))
             )
             .is_err()
@@ -3274,8 +2760,7 @@ mod tests {
         assert!(
             validate_tile(
                 dbs,
-                Some("links"),
-                None,
+                TileSource::Relation("links"),
                 &chart(serde_json::json!({"from_marks": ["missing_zone"]}))
             )
             .is_err()
@@ -3283,8 +2768,7 @@ mod tests {
         assert!(
             validate_tile(
                 dbs,
-                Some("links"),
-                None,
+                TileSource::Relation("links"),
                 &chart(serde_json::json!({"from_participant": null}))
             )
             .is_err()

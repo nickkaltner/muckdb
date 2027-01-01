@@ -271,6 +271,13 @@ muckdb session rm <name> [--tile TILE]
 - **Bar fill**: `--bars solid` gives each bar its own palette colour — use it for
   categorical x (methods, status codes, regions). `--bars gradient` (default for a
   single series) suits continuous/over-time data. Colours come from the theme.
+- **Show values on bars** when a chart has a small number of bars and readers
+  need exact values at a glance. Leave labels off on dense charts or when the
+  shape is the main point. Hover tooltips still show the values. For bar charts,
+  use **Tile settings → Show values on bars**, or run
+  `muckdb session settings <session> --tile <tile> --patch '{"bar_values":true}'`.
+  Labels use the column's display format. They move inside a bar when space
+  outside it is tight, and may be skipped where they would overlap.
 - **Caption every chart** with `--caption` (required, not optional) — one line on
   what it shows and the so-what. Pair with `--title` and `--xlabel`/`--ylabel` so
   the panel is self-explanatory; add an adjacent markdown panel for a longer

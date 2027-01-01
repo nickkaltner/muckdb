@@ -341,7 +341,7 @@ fn record_import(db: &Path, session_id: &str, seq: u64) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::session::{Chart, Session, Tile};
+    use crate::session::{Chart, Session, Tile, TileMeta};
 
     /// The archive/import tests need the `duckdb` CLI (same convention as the
     /// introspect stats tests) — skip gracefully where it isn't installed.
@@ -386,15 +386,22 @@ mod tests {
             updated: 2,
             tiles: vec![
                 Tile::Markdown {
-                    name: "intro".into(),
-                    title: None,
+                    meta: TileMeta {
+                        name: "intro".into(),
+                        title: None,
+                        caption: None,
+                        trashed: false,
+                    },
                     markdown: "# hi".into(),
                     db: None,
-                    trashed: false,
                 },
                 Tile::View {
-                    name: "chart".into(),
-                    title: None,
+                    meta: TileMeta {
+                        name: "chart".into(),
+                        title: None,
+                        caption: Some("c".into()),
+                        trashed: false,
+                    },
                     db: db.display().to_string(),
                     view: Some("v_counts".into()),
                     sql: None,
@@ -453,9 +460,7 @@ mod tests {
                         spacing: None,
                         stack: None,
                     }),
-                    caption: Some("c".into()),
                     skip_presentation: false,
-                    trashed: false,
                 },
             ],
         }

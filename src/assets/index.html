@@ -4059,7 +4059,6 @@
     });
   }
   // Expand a chart tile into a large overlay for legibility.
-  let zoomChart = null;
   // Full view of a nested cell value (LIST/STRUCT/MAP) in a zoom-style overlay
   // (Esc / click-out close via the shared closeZoom). Structured by shape:
   // a list of scalars → numbered values through the column's display format;
@@ -4114,8 +4113,11 @@
     });
   }
   function closeZoom() {
-    if (zoomChart) { try { zoomChart.destroy(); } catch (_) {} zoomChart = null; }
-    const z = document.querySelector(".zoom-overlay"); if (z) z.remove();
+    const z = document.querySelector(".zoom-overlay");
+    if (z) {
+      disposeTileTarget(z.querySelector(".zoom-chart"));
+      z.remove();
+    }
     if (state.zoomPanel) { state.zoomPanel = null; syncUrl(true); }
   }
   async function zoomTile(name) {
@@ -4126,60 +4128,16 @@
     const copyImgBtn = `<button class="zoom-copyimg" data-copyimg="${attr(t.name)}" title="Copy panel as image">${SVG_COPYIMG} copy image</button>`;
     const layer = document.createElement("div");
     layer.className = "zoom-overlay";
-    layer.innerHTML = `<div class="zoom-box"><div class="zoom-bar"><span class="zoom-title">${esc(t.title || t.name)}</span><span class="zoom-actions">${copyImgBtn}${exploreBtn}<button class="zoom-close">✕ close</button></span></div><div class="zoom-chart"><canvas></canvas></div></div>`;
+    layer.innerHTML = `<div class="zoom-box"><div class="zoom-bar"><span class="zoom-title">${esc(t.title || t.name)}</span><span class="zoom-actions">${copyImgBtn}${exploreBtn}<button class="zoom-close">✕ close</button></span></div><div class="zoom-chart"></div></div>`;
     document.body.appendChild(layer);
     layer.addEventListener("mousedown", (e) => {
       if (e.target.closest(".zoom-explore")) { e.stopPropagation(); closeZoom(); exploreTile(name); return; }
       if (e.target === layer || e.target.closest(".zoom-close")) closeZoom();
     });
     const slot = layer.querySelector(".zoom-chart");
-    if (t.type === "mermaid") {
-      slot.classList.add("mermaid-zoom");
-      slot.innerHTML = `<div class="mermaid-host" aria-label="${attr(t.title || t.name)} diagram">rendering diagram…</div>`;
-      await renderMermaidSource(t.source || "", slot.querySelector(".mermaid-host"));
-      return;
-    }
-    if (t.type === "mlarchitecture") {
-      slot.innerHTML = `<div class="ml-architecture-host">${mlArchitectureSvg(t.spec, t.name + "-zoom")}</div>`;
-      return;
-    }
-    const sql = t.chart?.kind === "flame" ? tileQuerySql(t) : t.sql || `SELECT * FROM "${(t.view || "").replace(/"/g, '""')}" LIMIT 5000`;
-    try {
-      const data = await (await fetch("/api/query?" + new URLSearchParams({ db: t.db, sql }))).json();
-      if (data.error) { slot.innerHTML = `<div class="note err">${esc(data.error)}</div>`; return; }
-      const cols = data.columns || [], rows = data.rows || [];
-      const kind = (t.chart && t.chart.kind) || "table";
-      if (kind === "flame" && rows.length > tileRowLimit(t)) { slot.innerHTML = flameLimitHtml(t); return; }
-      await ensureFormats(t.db);
-      // Heatmap/box render to their content height, so shrink the modal to fit
-      // rather than stretching it full-height with whitespace below. A map fills
-      // the modal instead — the SVG letterbox-fits, so it goes near full-screen.
-      if (kind === "heatmap" || kind === "box" || kind === "probability" || kind === "quadrant" || kind === "timeline" || kind === "incident" || kind === "sequence" || kind === "topology" || kind === "flame") layer.querySelector(".zoom-box").classList.add("fit");
-      if (kind === "map") {
-        layer.querySelector(".zoom-box").classList.add("mapzoom");
-        layer.classList.add("mapzoom");
-        layer.querySelector(".zoom-actions").insertAdjacentHTML("afterbegin", mapModeToggle());
-      }
-      if (kind === "table" || !rows.length) { slot.innerHTML = miniTable(cols, rows, t.db, t.view || null, false, 100, false, tableExtremes(cols, rows, t.chart || {}), tableDisplayIndices(cols, t.chart?.display)); hydrateTableScrollbars(slot); return; }
-      if (kind === "heatmap") { slot.innerHTML = heatmapHtml(cols, rows, t.chart || {}, t.db, t.view || null); return; }
-      if (kind === "box") { slot.innerHTML = boxTileHtml(cols, rows, t.chart || {}, t.db, t.view || null); return; }
-      if (kind === "probability") { slot.innerHTML = probabilityTileHtml(cols, rows, t.chart || {}, t.db, t.view || null); return; }
-      if (kind === "quadrant") { slot.innerHTML = quadrantHtml(cols, rows, t.chart || {}, t.db, t.view || null); return; }
-      if (kind === "map") { slot.innerHTML = mapHtml(cols, rows, t.chart || {}, t.db, t.view || null); hydrateMaps(slot); hydrateAsciiArcs(slot); hydrateZoomMaps(slot); return; }
-      if (kind === "timeline") { slot.innerHTML = timelineHtml(cols, rows, t.chart || {}, t.db, t.view || null); hydrateTimelines(slot); return; }
-      if (kind === "incident") { slot.innerHTML = incidentHtml(cols, rows, t.chart || {}, t.db, t.view || null); return; }
-      if (kind === "sequence") { slot.innerHTML = sequenceHtml(cols, rows, t.chart || {}, t.db, t.view || null); return; }
-      if (kind === "flame") { mountFlame(slot, cols, rows, t.chart || {}, t.db, t.view || null); return; }
-      if (kind === "topology") {
-        layer.querySelector(".zoom-actions").insertAdjacentHTML("afterbegin", topologyLayoutControls(topologyLayoutMode(t.db, t.view || null, t.name), ["one", "two", "wide"], topologyAutomaticLayout(t.db, t.view || null, t.name)));
-        const view=[cols,rows,t.chart || {},t.db,t.view || null,t.name];
-        slot.innerHTML = topologyHtml(...view);
-        fitTopologyLayout(slot,view,topologyAutomaticLayout(t.db,t.view || null,t.name));
-        return;
-      }
-      zoomChart = new Chart(slot.querySelector("canvas"), chartConfig(kind, t.chart || {}, cols, rows, t.db, t.view || null));
-    } catch (e) { slot.innerHTML = `<div class="note err">${esc(String(e))}</div>`; }
+    return renderTile(t, slot, { layer });
   }
+
   function openPalette() {
     const items = [];
     state.databases.forEach((d) => items.push({ hint: "db", label: basename(d.path), sub: dirname(d.path), go: () => { setTab("databases", { silent: true }); selectDb(d.path); } }));
@@ -4276,7 +4234,6 @@
     const pop = $("session-info-pop");
     if (pop) pop.classList.remove("show");
   }
-  function destroyCharts() { charts.forEach((c) => { try { c.destroy(); } catch (_) {} }); charts = []; }
   // Presentation mode moves the existing, live panel into a full-viewport
   // stage. Keeping the actual node (rather than cloning it) preserves charts,
   // maps, and any current table state as the speaker advances.
@@ -4532,24 +4489,19 @@
     return { tiles: tiles.filter((t) => !trashed.includes(t)), trashed };
   }
   function loadPanelTile(t) {
-    if (t.type === "markdown") return loadMarkdown(t);
-    if (t.type === "mermaid") return renderMermaidTile(t);
-    if (t.type === "mlarchitecture") return renderMlArchitectureTile(t);
-    if (t.type !== "view") return null;
-    if (t.sql && state.tileMode[t.name] === "sql") { showTileSql(t); return null; }
-    return loadTileChart(t);
+    const panel = document.querySelector(`#panels [data-tile="${cssEsc(t.name)}"]`);
+    if (!panel) return;
+    if (t.type === "view" && t.sql && state.tileMode[t.name] === "sql") return showTileSql(t);
+    return renderTile(t, panel.querySelector(authoredTileRenderers.get(t.type)?.target || ".panel-chart"));
   }
-  function destroyPanelCharts(panel) {
-    panel.querySelectorAll("canvas").forEach((canvas) => {
-      const chart = Chart.getChart(canvas);
-      if (chart) { try { chart.destroy(); } catch (_) {} charts = charts.filter((candidate) => candidate !== chart); }
-    });
+  function destroyPanelTile(panel) {
+    disposeTileTarget(panel.querySelector(".panel-chart"));
   }
   function renderPanels(s, panelPosition = null) {
     // A live session update would replace the nodes being presented. Return to
     // the dashboard cleanly instead of leaving a stale slide on screen.
     if (presentation) closePresentation();
-    destroyCharts();
+    document.querySelectorAll("#panels > .panel").forEach(destroyPanelTile);
     renderSessionHead(s);
     // Count a human open once per navigation, not per live re-render.
     if (!SHOT && state.selSession && state.selSession !== viewPostedFor) {
@@ -4603,7 +4555,7 @@
     const existing = new Map([...box.querySelectorAll(":scope > .panel")].map((panel) => [panel.dataset.tile, panel]));
     const loads = [];
     if (!tiles.length) {
-      existing.forEach(destroyPanelCharts);
+      existing.forEach(destroyPanelTile);
       box.innerHTML = trashed.length ? '<div class="note" style="padding:18px">All panels are in the trash — restore them from contents.</div>'
         : '<div class="note" style="padding:18px">This session has no panels yet.</div>';
     } else {
@@ -4618,7 +4570,7 @@
             title.textContent = tile.title || tile.name;
             pulsePanel(panel);
           }
-          if (/\{\{(?:sql|image):/.test(tile.markdown || "")) loads.push(loadMarkdown(tile));
+          if (/\{\{(?:sql|image):/.test(tile.markdown || "")) loads.push(loadPanelTile(tile));
           else {
             const fresh = document.createElement("div");
             fresh.innerHTML = mdRender(tile.markdown || "");
@@ -4627,7 +4579,7 @@
             patchLiveContent(slot, fresh);
           }
         } else if (!panel || changed) {
-          if (panel) destroyPanelCharts(panel);
+          if (panel) destroyPanelTile(panel);
           const holder = document.createElement("div");
           holder.innerHTML = panelHtml(tile);
           const replacement = holder.firstElementChild;
@@ -4639,7 +4591,7 @@
         if (box.children[index] !== panel) box.insertBefore(panel, box.children[index] || null);
         existing.delete(tile.name);
       });
-      existing.forEach((panel) => { destroyPanelCharts(panel); panel.remove(); });
+      existing.forEach((panel) => { destroyPanelTile(panel); panel.remove(); });
     }
     const tocSignature = (session) => JSON.stringify((session.tiles || []).map(({ name, title, type, chart, trashed }) => [name, title, type, chart?.kind, trashed]));
     if (tocSignature(previous) !== tocSignature(next)) renderToc(tiles, trashed);
@@ -5362,11 +5314,6 @@
       return false;
     }
   }
-  function renderMermaidTile(t) {
-    const host = document.querySelector(`[data-tile="${cssEsc(t.name)}"] .mermaid-host`);
-    return renderMermaidSource(t.source || "", host);
-  }
-
   function mlArchitectureSvg(spec, tileName) {
     const accent = /^#[0-9a-f]{6}$/i.test(spec.accent || "") ? spec.accent : "#42b8d6";
     const arrowId = `ml-arrow-${tileName.replace(/[^a-zA-Z0-9_-]/g, "-")}`;
@@ -5422,11 +5369,6 @@
     svg += `</svg>`;
     return svg;
   }
-  function renderMlArchitectureTile(t) {
-    const host = document.querySelector(`[data-tile="${cssEsc(t.name)}"] .ml-architecture-host`);
-    if (host) host.innerHTML = mlArchitectureSvg(t.spec, t.name);
-  }
-
   let mermaidEditor = null;
   function closeMermaidEditor(force = false) {
     if (!mermaidEditor) return true;
@@ -5618,8 +5560,7 @@
   // Resolve live scalar expressions and image references before rendering
   // markdown. Values are inserted after markdown parsing as escaped text, and
   // images are emitted only through the dedicated safe image element.
-  async function loadMarkdown(t) {
-    const slot = document.querySelector(`[data-tile="${cssEsc(t.name)}"] .md`);
+  async function loadMarkdown(t, slot) {
     const source = t.markdown || "";
     if (!slot || (!source.includes("{{sql:") && !source.includes("{{image:"))) return;
     const values = [];
@@ -5713,129 +5654,7 @@
       </div>`;
     }).join("")}</div>`;
   }
-  function tileRowLimit(t) { return Number.isInteger(t.limit) && t.limit > 0 ? t.limit : 10000; }
-  function flameLimitHtml(t) {
-    return `<div class="note err">Flame graph exceeds the ${tileRowLimit(t).toLocaleString()} distinct-stack limit. Increase --limit or filter the source view. No percentages are shown for an incomplete profile.</div>`;
-  }
-  function tileQuerySql(t) {
-    const source = t.sql ? t.sql.trim().replace(/;+\s*$/, "") : `SELECT * FROM ${quoteId(t.view || "")}`;
-    if (t.chart?.kind === "flame") {
-      // Fold duplicate stacks in DuckDB before applying the distinct-stack cap.
-      // Weights describe only this exact stack, never an inclusive parent total.
-      const stack = quoteId(t.chart.stack), value = t.chart.value ? quoteId(t.chart.value) : "1";
-      const weight = quoteId(t.chart.value || "__muckdb_flame_weight");
-      return `SELECT ${stack}, sum(${value}) AS ${weight} FROM (\n${source}\n) AS muckdb_tile WHERE ${value} > 0 AND isfinite(CAST(${value} AS DOUBLE)) GROUP BY ${stack} LIMIT ${tileRowLimit(t) + 1}`;
-    }
-    return `SELECT * FROM (\n${source}\n) AS muckdb_tile LIMIT ${tileRowLimit(t) + 1}`;
-  }
-  async function queryTile(t) {
-    const data = await (await fetch("/api/query?" + new URLSearchParams({ db: t.db, sql: tileQuerySql(t) }))).json();
-    if (data.error) throw new Error(data.error);
-    return data;
-  }
-  async function loadTileChart(t) {
-    const slot = document.querySelector(`[data-tile="${cssEsc(t.name)}"] .panel-chart`);
-    if (!slot) return;
-    const fadedSeriesKey = `${state.selSession || ""}/${t.name}`;
-    const limit = tileRowLimit(t);
-    let data;
-    try { data = await queryTile(t); }
-    catch (e) { slot.innerHTML = `<div class="note err">${esc(String(e))}</div>`; return; }
-    const cols = data.columns || [], rows = data.rows || [];
-    if (!slot.isConnected) return;
-    // A live value refresh recreates the Chart.js instance. Retain legend
-    // choices by series label so a selected contextual (faded) trace stays
-    // selected even as its points update. Labels, unlike dataset indexes, are
-    // stable when a view gains, loses, or reorders columns.
-    const fadedSeries = new Set(fadedSeriesByTile.get(fadedSeriesKey) || []);
-    const existingChart = [...slot.querySelectorAll("canvas")].map((canvas) => Chart.getChart(canvas)).find(Boolean);
-    if (existingChart) Object.keys(existingChart.$muckFadedDatasets || {}).forEach((index) => {
-      const label = existingChart.data.datasets[Number(index)]?.label;
-      if (label != null) fadedSeries.add(String(label));
-    });
-    const discardExistingChart = () => {
-      if (!existingChart) return;
-      try { existingChart.destroy(); } catch (_) {}
-      charts = charts.filter((chart) => chart !== existingChart);
-    };
-    const truncated = rows.length > limit;
-    if (truncated) rows.length = limit;
-    const panel = slot.closest(".panel");
-    panel.querySelector(".tile-limit-note")?.remove();
-    if (truncated) {
-      const note = document.createElement("div");
-      note.className = "note tile-limit-note";
-      note.textContent = `Showing first ${limit.toLocaleString()} rows. This is a partial result.${t.view && !t.sql ? " Explore the view for all rows." : ""}`;
-      slot.before(note);
-    }
-    const kind = (t.chart && t.chart.kind) || "table";
-    if (kind === "flame" && truncated) { discardExistingChart(); slot.innerHTML = flameLimitHtml(t); slot.style.height = "auto"; return; }
-    await ensureFormats(t.db);
-    if (!rows.length) { discardExistingChart(); slot.innerHTML = '<div class="note">no rows.</div>'; slot.style.height = "auto"; return; }
-    if (kind === "todo") { discardExistingChart(); slot.style.height = "auto"; slot.innerHTML = todoHtml(cols, rows, t); return; }
-    if (kind === "table") { discardExistingChart(); tileData[t.name] = { cols, rows, db: t.db, table: t.view || null, chart: t.chart || {} }; renderTileTable(t.name); return; }
-    if (kind === "heatmap") { discardExistingChart(); slot.style.height = "auto"; slot.innerHTML = heatmapHtml(cols, rows, t.chart || {}, t.db, t.view || null); return; }
-    if (kind === "box") { discardExistingChart(); slot.style.height = "auto"; slot.innerHTML = boxTileHtml(cols, rows, t.chart || {}, t.db, t.view || null); return; }
-    if (kind === "probability") { discardExistingChart(); slot.style.height = "auto"; slot.innerHTML = probabilityTileHtml(cols, rows, t.chart || {}, t.db, t.view || null); applyTileHeight(t.name); return; }
-    if (kind === "quadrant") { discardExistingChart(); slot.style.height = "auto"; slot.innerHTML = quadrantHtml(cols, rows, t.chart || {}, t.db, t.view || null); return; }
-    if (kind === "map") { discardExistingChart(); slot.style.height = "auto"; slot.innerHTML = mapHtml(cols, rows, t.chart || {}, t.db, t.view || null); hydrateMaps(slot); hydrateAsciiArcs(slot); hydrateZoomMaps(slot); return; }
-    if (kind === "timeline") { discardExistingChart(); slot.style.height = "auto"; slot.innerHTML = timelineHtml(cols, rows, t.chart || {}, t.db, t.view || null); hydrateTimelines(slot); return; }
-    if (kind === "incident") { discardExistingChart(); slot.style.height = "auto"; slot.innerHTML = incidentHtml(cols, rows, t.chart || {}, t.db, t.view || null); return; }
-    if (kind === "sequence") { discardExistingChart(); slot.style.height = "auto"; slot.innerHTML = sequenceHtml(cols, rows, t.chart || {}, t.db, t.view || null); return; }
-    if (kind === "flame") { discardExistingChart(); slot.style.height = "auto"; mountFlame(slot, cols, rows, t.chart || {}, t.db, t.view || null); return; }
-    if (kind === "topology") { discardExistingChart(); slot.style.height = "auto"; const view=[cols,rows,t.chart || {},t.db,t.view || null,t.name];slot.innerHTML = topologyHtml(...view);fitTopologyLayout(slot,view,topologyAutomaticLayout(t.db,t.view || null,t.name));return; }
-    slot.style.height = "300px";
-    // Pie tiles get the same looping static clip behind the canvas — it shows in
-    // the space around (and, for a doughnut, inside) the circle.
-    const pieBg = kind === "pie" ? '<video class="pie-vid" src="/sea-static.mp4" autoplay loop muted playsinline></video>' : "";
-    const config = chartConfig(kind, t.chart || {}, cols, rows, t.db, t.view || null);
-    const sameShape = existingChart && existingChart.config.type === config.type
-      && existingChart.scales?.x?.type === config.options.scales?.x?.type
-      && existingChart.scales?.y?.type === (config.options.scales?.y?.type || "linear");
-    if (sameShape) {
-      const signature = JSON.stringify({ labels: config.data.labels || null,
-        datasets: config.data.datasets.map((dataset) => ({ label: dataset.label, data: dataset.data })) });
-      const changed = existingChart.$muckDataSignature !== signature;
-      existingChart.data = config.data;
-      existingChart.options = config.options;
-      existingChart.$muckFadedSeriesKey = fadedSeriesKey;
-      existingChart.$muckFadedDatasets = {};
-      existingChart.data.datasets.forEach((dataset, index) => {
-        if (fadedSeries.has(String(dataset.label))) existingChart.$muckFadedDatasets[index] = true;
-      });
-      if (fadedSeries.size) fadedSeriesByTile.set(fadedSeriesKey, [...fadedSeries]);
-      existingChart.$muckDataSignature = signature;
-      applyTileHeight(t.name);
-      existingChart.update(changed ? undefined : "none");
-      return;
-    }
-    discardExistingChart();
-    slot.innerHTML = pieBg + "<canvas></canvas>";
-    applyTileHeight(t.name);
-    try {
-      const chart = new Chart(slot.querySelector("canvas"), config);
-      chart.$muckFadedSeriesKey = fadedSeriesKey;
-      chart.data.datasets.forEach((dataset, index) => {
-        if (fadedSeries.has(String(dataset.label))) {
-          (chart.$muckFadedDatasets || (chart.$muckFadedDatasets = {}))[index] = true;
-        }
-      });
-      if (chart.$muckFadedDatasets) {
-        fadedSeriesByTile.set(fadedSeriesKey, [...fadedSeries]);
-        chart.update("none");
-      }
-      chart.$muckDataSignature = JSON.stringify({ labels: config.data.labels || null,
-        datasets: config.data.datasets.map((dataset) => ({ label: dataset.label, data: dataset.data })) });
-      charts.push(chart);
-      // A deck slide can become active before its async query returns. Replay
-      // now as well as on slide entry so late-loading charts get the same
-      // presentation animation instead of arriving fully drawn.
-      if (presentation && presentation.active && presentation.active.panel.dataset.tile === t.name) {
-        presentationReplayCharts(presentation.active.panel);
-      }
-    }
-    catch (e) { slot.innerHTML = `<div class="note err">${esc(String(e))}</div>`; }
-  }
+  __MUCKDB_TILE_COMPONENTS__
   // SVG glyphs for the table-tile row-height toggle (chevrons toward / away from
   // centre = contract / expand).
   const SVG_WIDEN = '<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4L2 8l4 4M10 4l4 4-4 4M2 8h12"/></svg>';
@@ -8631,110 +8450,6 @@
     return `<div class="bx">${rowsHtml}${axis}</div>`;
   }
 
-  // A flame graph tile: one row per sampled stack in folded form. --stack is a
-  // ';'-separated string ("main;parse;lex", root first) or a LIST column;
-  // --value (optional, default 1 per row) is the sample count/weight. Rows
-  // sharing a prefix merge into one frame, siblings sort by name, and each
-  // frame's width is its share of the total. Root at the bottom (flame);
-  // --direction down puts it at the top (icicle). Click a frame to zoom in.
-  const FL_ROW = 18;
-  const flameViews = new WeakMap();
-  function mountFlame(slot, cols, rows, spec, db, table, focusPath = []) {
-    spec = { ...spec, value: spec.value || "__muckdb_flame_weight" };
-    slot.innerHTML = flameHtml(cols, rows, spec, db, table, focusPath);
-    const box = slot.querySelector(".fl");
-    if (box) flameViews.set(box, { cols, rows, spec, db, table });
-  }
-  function flameStack(v) {
-    if (v == null) return [];
-    const parts = Array.isArray(v) ? v : String(v).split(";");
-    // Preserve exact frame names; list elements may contain semicolons or spaces.
-    if (parts.some((p) => typeof p !== "string" || !p.length)) return [];
-    return parts;
-  }
-  function flameHtml(cols, rows, spec, db, table, focusPath = []) {
-    const si = cols.indexOf(spec.stack);
-    if (si < 0) return '<div class="note">flame graphs need --stack (a \';\'-separated stack or a LIST column).</div>';
-    const vi = spec.value ? cols.indexOf(spec.value) : -1;
-    const root = { name: "all", value: 0, self: 0, children: new Map() };
-    rows.forEach((r) => {
-      const v = vi >= 0 ? Number(r[vi]) : 1;
-      const frames = flameStack(r[si]);
-      if (!isFinite(v) || v <= 0 || !frames.length) return;
-      root.value += v;
-      let node = root;
-      frames.forEach((name) => {
-        let child = node.children.get(name);
-        if (!child) { child = { name, value: 0, self: 0, children: new Map() }; node.children.set(name, child); }
-        child.value += v;
-        node = child;
-      });
-      node.self += v;
-    });
-    if (!root.value) return '<div class="note">no stacks with a positive value.</div>';
-    const f = vi >= 0 ? colFmt(db, spec.value, table) : null;
-    const fv = (v) => f ? applyFmtHtml(f, round3(v)) : esc(fmtNum(round3(v)));
-    const pct = (a, b) => b ? (a / b * 100).toFixed(a / b < 0.001 ? 3 : 1) + "%" : "—";
-    // Keep every stack in the model. Cull only the current visible layout so
-    // zooming into a small branch can reveal its previously hidden children.
-    let focus = root;
-    const ancestors = [];
-    for (const name of focusPath) {
-      ancestors.push(focus);
-      focus = focus.children.get(name);
-    }
-    const minW = 1 / 4000;
-    const frames = [];
-    let maxDepth = 0, pruned = 0;
-    const walk = (node, x0, depth, path, parentValue) => {
-      const w = node.value / focus.value;
-      if (w < minW) { pruned++; return; }
-      const id = frames.length;
-      frames.push({ node, x0, w, depth, path, parentValue });
-      maxDepth = Math.max(maxDepth, depth);
-      let x = x0;
-      [...node.children.values()].sort((a, b) => a.name.localeCompare(b.name)).forEach((c) => {
-        walk(c, x, depth + 1, path.concat(c.name), node.value);
-        x += c.value / focus.value;
-      });
-      return id;
-    };
-    ancestors.forEach((node, depth) => frames.push({ node, x0: 0, w: 1, depth,
-      path: focusPath.slice(0, depth), parentValue: depth ? ancestors[depth - 1].value : root.value, ancestor: true }));
-    walk(focus, 0, focusPath.length, focusPath, ancestors.at(-1)?.value || root.value);
-    const down = spec.direction === "down";
-    const top = (d) => (down ? d : maxDepth - d) * FL_ROW;
-    // Shade each frame from the theme accent, keyed by its name, so the same
-    // function reads as the same colour wherever it appears.
-    const shade = (name) => {
-      let h = 0;
-      for (let i = 0; i < name.length; i++) h = (h * 31 + name.charCodeAt(i)) | 0;
-      return mixColors("var(--primary)", 22 + (Math.abs(h) % 7) * 7, "var(--surface)");
-    };
-    const html = frames.map((fr, i) => {
-      const n = fr.node, isRoot = fr.path.length === 0;
-      const stack = isRoot ? "" : `<div class="tl-tip-sep"></div><span class="tl-tip-cat">${fr.path.map(esc).join(" → ")}</span>`;
-      const tip = `<b>${esc(n.name)}</b>${stack}<div class="tl-tip-sep"></div><ul class="wm-tip-list">` +
-        `<li><span class="wm-tip-lb">total</span><span class="wm-tip-c">${fv(n.value)}</span></li>` +
-        `<li><span class="wm-tip-lb">self</span><span class="wm-tip-c">${fv(n.self)}</span></li>` +
-        `<li><span class="wm-tip-lb">of all</span><span class="wm-tip-c">${pct(n.value, root.value)}</span></li>` +
-        (isRoot ? "" : `<li><span class="wm-tip-lb">of parent</span><span class="wm-tip-c">${pct(n.value, fr.parentValue)}</span></li>`) + `</ul>`;
-      const bg = isRoot ? mixColors("var(--muted)", 22, "var(--surface)") : shade(n.name);
-      return `<div class="fl-frame wm-x${fr.ancestor ? " fl-anc" : ""}${fr.w < 0.012 ? " narrow" : ""}" data-fl="${i}" data-flpath="${attr(JSON.stringify(fr.path))}" data-x0="${fr.x0}" data-w="${fr.w}" data-d="${fr.depth}" data-name="${attr(n.name)}"
-        style="left:${(fr.x0 * 100).toFixed(4)}%;width:${(fr.w * 100).toFixed(4)}%;top:${top(fr.depth)}px;background:${bg}" data-tip="${attr(tip)}">${esc(n.name)}</div>`;
-    }).join("");
-    const note = pruned ? `<div class="fl-note">${pruned.toLocaleString()} branch${pruned === 1 ? "" : "es"} under 0.025% of the current view hidden; zoom into their parent to reveal them.</div>` : "";
-    const crumbs = focusPath.length ? ancestors.concat(focus).map((node, depth) =>
-      `<button type="button" data-flpath="${attr(JSON.stringify(focusPath.slice(0, depth)))}">${esc(node.name)}</button>`).join(" › ") : "";
-    return `<div class="fl"><div class="fl-crumb"><span class="fl-path">${crumbs}</span><span class="fl-total">${fv(root.value)} total</span><button class="tl-reset" type="button" data-flpath="[]" ${focusPath.length ? "" : "hidden"} title="Reset flame graph zoom">reset zoom</button></div>` +
-      `<div class="fl-plot" style="height:${(maxDepth + 1) * FL_ROW}px">${html}</div>${note}</div>`;
-  }
-  document.addEventListener("click", (ev) => {
-    const el = ev.target.closest?.("[data-flpath]");
-    const box = el?.closest(".fl"), view = box && flameViews.get(box);
-    if (view) mountFlame(box.parentElement, view.cols, view.rows, view.spec, view.db, view.table, JSON.parse(el.dataset.flpath));
-  });
-
   // A probability tile estimates one density curve per --x group from raw
   // observations in its single --y column. This is deliberately non-parametric:
   // skew, multiple peaks, and long tails are preserved instead of assumed away.
@@ -8901,6 +8616,7 @@
       if (!wmGeoJsonPromise) wmGeoJsonPromise = fetch("/worldmap.geojson?v=__WORLDMAP_GEO_REV__").then((r) => r.json());
       const layers = L.control.layers({ "Street map": street }, {}, { collapsed: true }).addTo(map);
       wmGeoJsonPromise.then((countries) => {
+        if (host._leafletMap !== map) return;
         const offline = L.geoJSON(countries, {
           pane: "wmBasemap",
           interactive: false,
@@ -8935,7 +8651,7 @@
       else if (bounds.length) map.fitBounds(bounds, { padding: [28, 28], maxZoom: 10 });
       else map.setView([14, 0], 1);
       host._leafletMap = map;
-      setTimeout(() => map.invalidateSize(), 0);
+      setTimeout(() => { if (host._leafletMap === map) map.invalidateSize(); }, 0);
     });
   }
   // Connection-arc styling, set per active theme by applyTheme() (like barRadius):
@@ -10855,6 +10571,8 @@
   function showTileSql(t) {
     const slot = document.querySelector(`[data-tile="${cssEsc(t.name)}"] .panel-chart`);
     if (!slot) return;
+    disposeTileTarget(slot);
+    slot.closest(".panel")?.querySelector(".tile-limit-note")?.remove();
     slot.style.height = "auto";
     slot.innerHTML = `<pre class="sql">${sqlHi(sqlFormat(t.sql))}</pre>`;
   }
@@ -11222,15 +10940,13 @@
     if (mmd) {
       const t = sessionTile(mmd.dataset.mermaid);
       if (!t || t.type !== "view") return;
-      const sql = t.chart?.kind === "flame" ? tileQuerySql(t) : t.sql || `SELECT * FROM "${(t.view || "").replace(/"/g, '""')}" LIMIT 5000`;
-      fetch("/api/query?" + new URLSearchParams({ db: t.db, sql }))
-        .then((r) => r.json())
+      queryTile(t)
         .then((data) => {
           if (data.error) throw new Error(data.error);
           const spec = t.chart || {};
           const text = spec.kind === "quadrant"
-            ? quadrantToMermaid(data.columns || [], data.rows || [], spec)
-            : seqToMermaid(data.columns || [], data.rows || [], spec);
+            ? quadrantToMermaid(data.columns || [], (data.rows || []).slice(0, tileRowLimit(t)), spec)
+            : seqToMermaid(data.columns || [], (data.rows || []).slice(0, tileRowLimit(t)), spec);
           const done = () => toast("mermaid copied to clipboard");
           if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done).catch(() => toast("copy failed", true));
           else { const ta = document.createElement("textarea"); ta.value = text; document.body.appendChild(ta); ta.select(); try { document.execCommand("copy"); done(); } catch (_) { toast("copy failed", true); } ta.remove(); }
@@ -11689,7 +11405,7 @@
           // Markdown stays mounted while resolving live values; no height guard
           // is needed. Chart loading still needs one, in unscaled CSS pixels.
           if (t.type === "markdown") {
-            await loadMarkdown(t);
+            await loadPanelTile(t);
           } else {
             const previousMinHeight = panel.style.minHeight;
             panel.style.minHeight = getComputedStyle(panel).height;

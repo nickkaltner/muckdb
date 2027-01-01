@@ -470,6 +470,10 @@ async fn index() -> Response {
         include_str!("assets/worldmap.geojson").hash(&mut gh);
         let geo_rev = format!("{:x}", gh.finish());
         include_str!("assets/index.html")
+            .replace(
+                "__MUCKDB_TILE_COMPONENTS__",
+                include_str!("assets/tile-components.js"),
+            )
             .replace("__MUCKDB_VERSION__", env!("CARGO_PKG_VERSION"))
             .replace("__WORLDMAP_REV__", &rev)
             .replace("__WORLDMAP_GEO_REV__", &geo_rev)
@@ -953,9 +957,6 @@ struct SaveMermaidParams {
 async fn api_session_mermaid(
     axum::extract::Json(p): axum::extract::Json<SaveMermaidParams>,
 ) -> Response {
-    if p.source.trim().is_empty() {
-        return error_json(&anyhow::anyhow!("Mermaid source must not be empty"));
-    }
     if p.source.len() > 1024 * 1024 {
         return error_json(&anyhow::anyhow!("Mermaid source exceeds the 1 MiB limit"));
     }

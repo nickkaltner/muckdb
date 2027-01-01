@@ -60,7 +60,7 @@ test('bar values preview, render inside the top edge, and persist', async ({ pag
   execFileSync(BINARY, ['--port', String(e2eState.port), 'session', 'tile', SESSION_ID,
     '--name', 'by-cat', '--db', join(e2eState.tmpDir, 'widgets.duckdb'),
     '--sql', "SELECT * FROM (VALUES ('A', 100), ('B', 50), ('C', NULL)) t(category, setting_value)",
-    '--chart', 'bar', '--x', 'category', '--y', 'setting_value', '--bars', 'solid'], {
+    '--chart', 'bar', '--x', 'category', '--y', 'setting_value', '--bars', 'solid', '--limit', '2'], {
     encoding: 'utf8', env: { ...process.env, XDG_DATA_HOME: join(e2eState.tmpDir, 'data'),
       XDG_STATE_HOME: join(e2eState.tmpDir, 'state') },
   });
@@ -96,6 +96,14 @@ test('bar values preview, render inside the top edge, and persist', async ({ pag
   expect(high?.color).toBe('#111111');
   expect(labels.lowerTop - low!.bottom).toBeCloseTo(5);
   await settings.getByRole('button', { name: 'Save' }).click();
+  await expect(panel.locator('.tile-limit-note')).toContainText('Showing first 2 rows');
+  await panel.locator('[data-zoom]').click();
+  const expanded = page.locator('.zoom-overlay');
+  await expect(expanded.locator('.tile-limit-note')).toContainText('Showing first 2 rows');
+  const chartId = await expanded.locator('canvas').evaluate(canvas => (window as any).Chart.getChart(canvas).id);
+  await expanded.getByRole('button', { name: /close/ }).click();
+  await expect(expanded).toHaveCount(0);
+  expect(await page.evaluate(id => Boolean((window as any).Chart.instances[id]), chartId)).toBe(false);
   await page.reload();
   await panel.getByRole('button', { name: 'Tile settings' }).click();
   await expect(toggle).toBeChecked();

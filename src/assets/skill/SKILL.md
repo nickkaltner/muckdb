@@ -619,6 +619,13 @@ muckdb session tile ops --name services --db ops.duckdb --view service_health \
   - **`--bars gradient`** (the default for a single series) for **continuous**
     data — counts/amounts **over time**, a numeric progression. One smooth
     gradient signals "these belong to one continuous measure."
+- **Show values on bars** when a chart has a small number of bars and readers
+  need exact values at a glance. Leave labels off on dense charts or when the
+  shape is the main point. Hover tooltips still show the values. For bar charts,
+  use **Tile settings → Show values on bars**, or run
+  `muckdb session settings <session> --tile <tile> --patch '{"bar_values":true}'`.
+  Labels use the column's display format. They move inside a bar when space
+  outside it is tight, and may be skipped where they would overlap.
 - **Daily/weekly reporting from timestamps → bucket to a DATE in the view.** If
   your data has fine-grained `TIMESTAMP`s but you want per-day (or per-week) bars,
   don't plot raw timestamps — aggregate to a date column in the view so there's
